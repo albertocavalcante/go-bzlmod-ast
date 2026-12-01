@@ -718,8 +718,8 @@ func (p *Parser) parseFlagAlias(call *build.CallExpr, pos Span) *FlagAlias {
 func (p *Parser) span(expr build.Expr) Span {
 	start, end := expr.Span()
 	return Span{
-		Start: Position{Filename: p.filename, Line: start.Line, Column: start.LineRune},
-		End:   Position{Filename: p.filename, Line: end.Line, Column: end.LineRune},
+		Start: Position{Filename: p.filename, Line: start.Line, Column: start.LineRune, Offset: start.Byte},
+		End:   Position{Filename: p.filename, Line: end.Line, Column: end.LineRune, Offset: end.Byte},
 	}
 }
 

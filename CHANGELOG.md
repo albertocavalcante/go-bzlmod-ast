@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Position.Offset` — zero-based byte offset of a position into its
+  file, so `src[Span.Start.Offset:Span.End.Offset]` is the spanned text.
+  Additive; code that builds `Position` with unkeyed fields must add the
+  new field.
 - `include.go` — `ExpandIncludes` / `ParseWithIncludes` splice
   `include()` files (read from an `io/fs.FS`) into a flat, bounded,
   provenance-carrying statement list; `IncludePath` resolves an
