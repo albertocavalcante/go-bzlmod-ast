@@ -122,6 +122,19 @@ func TestReplaceStringKeepsQuoting(t *testing.T) {
 	}
 }
 
+func TestReplaceStringReplacesEscapedContent(t *testing.T) {
+	src := "bazel_dep(name = \"a\", version = \"1\\x2e0\")\n"
+	f := parse(t, src)
+	dep := depsNamed(f, "a")[0].(*ast.BazelDep)
+	got, err := ReplaceString([]byte(src), dep.VersionArg, "2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "bazel_dep(name = \"a\", version = \"2.0\")\n"; string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestReplaceStringRefusals(t *testing.T) {
 	src := "bazel_dep(name = \"a\", version = \"1\")\nbazel_dep(name = \"b\", version = VERSION)\n"
 	f := parse(t, src)

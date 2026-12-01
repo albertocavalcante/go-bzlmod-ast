@@ -200,8 +200,11 @@ func removalInterval(src []byte, g interval) interval {
 
 // ReplaceString replaces the text between the quotes of a string literal
 // argument located by package ast (a StringArg of a ModuleDecl or BazelDep),
-// keeping the quote style. value is written as is, so it must not contain a
-// quote, a backslash or a control character; anything else is refused.
+// keeping the quote style. The Content span is raw source text, so an escape
+// in the old literal is replaced along with the rest. value is written
+// verbatim and so needs no escaping for any quote style, which is why it must
+// not contain a quote, a backslash or a control character; anything else is
+// refused.
 func ReplaceString(src []byte, arg ast.StringArg, value string) ([]byte, error) {
 	if arg.IsZero() {
 		return nil, errors.New("argument is absent or not a string literal")
@@ -215,11 +218,28 @@ func ReplaceString(src []byte, arg ast.StringArg, value string) ([]byte, error) 
 	if s < 0 || e > len(src) || s > e {
 		return nil, fmt.Errorf("%w: %s:%d", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line)
 	}
-	if !bytes.Equal(src[s:e], []byte(arg.Value)) {
-		return nil, fmt.Errorf("%w: %s:%d holds %q, expected %q", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line, src[s:e], arg.Value)
+	// With no escape the raw text is the decoded value; with one it is not,
+	// so the check falls back to the quotes around the content.
+	if raw := src[s:e]; !bytes.Contains(raw, []byte(`\`)) && !bytes.Equal(raw, []byte(arg.Value)) {
+		return nil, fmt.Errorf("%w: %s:%d holds %q, expected %q", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line, raw, arg.Value)
+	}
+	if !quotesAround(src, arg) {
+		return nil, fmt.Errorf("%w: %s:%d is no longer a string literal", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line)
 	}
 	res := slices.Concat(src[:s], []byte(value), src[e:])
 	return validated(src, res)
+}
+
+// quotesAround reports whether the bytes just outside the content span are
+// quote characters, and the literal begins and ends where the span says.
+func quotesAround(src []byte, arg ast.StringArg) bool {
+	ls, le := arg.Literal.Start.Offset, arg.Literal.End.Offset
+	cs, ce := arg.Content.Start.Offset, arg.Content.End.Offset
+	if ls < 0 || le > len(src) || cs <= ls || ce >= le {
+		return false
+	}
+	before, after := src[cs-1], src[ce]
+	return (before == '"' || before == '\'') && before == after
 }
 
 // Append adds statements, each given without its line terminator, after the
