@@ -731,11 +731,12 @@ func (p *Parser) stringArg(call *build.CallExpr, name string) StringArg {
 		if !ok {
 			continue
 		}
-		if key, ok := assign.LHS.(*build.Ident); !ok || key.Name != name {
+		key, isIdent := assign.LHS.(*build.Ident)
+		if !isIdent || key.Name != name {
 			continue
 		}
-		str, ok := assign.RHS.(*build.StringExpr)
-		if !ok {
+		str, isString := assign.RHS.(*build.StringExpr)
+		if !isString {
 			return StringArg{}
 		}
 		literal := p.span(str)
