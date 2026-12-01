@@ -111,6 +111,9 @@ func (p *Parser) parseStatement(expr build.Expr) Statement {
 	if assign, ok := expr.(*build.AssignExpr); ok {
 		if call, ok := assign.RHS.(*build.CallExpr); ok {
 			if ident, ok := call.X.(*build.Ident); ok {
+				if p.reportRepeatedKeywords(call) {
+					return nil
+				}
 				pos := p.span(call)
 				switch ident.Name {
 				case "use_extension":
@@ -137,6 +140,9 @@ func (p *Parser) parseStatement(expr build.Expr) Statement {
 		return nil
 	}
 
+	if p.reportRepeatedKeywords(call) {
+		return nil
+	}
 	pos := p.span(call)
 
 	// Handle method calls like go_sdk.from_file(...) - extension tag calls
@@ -189,6 +195,45 @@ func (p *Parser) parseStatement(expr build.Expr) Statement {
 			Raw:      expr,
 		}
 	}
+}
+
+// reportRepeatedKeywords records a parse error for each keyword argument that
+// a call names twice, at the repeated occurrence, and reports whether there
+// was one. Bazel's Starlark evaluator rejects such a call, so the statement is
+// dropped rather than read with whichever occurrence a lookup finds first.
+func (p *Parser) reportRepeatedKeywords(call *build.CallExpr) bool {
+	seen := make(map[string]bool)
+	repeated := false
+	for _, arg := range call.List {
+		assign, ok := arg.(*build.AssignExpr)
+		if !ok {
+			continue
+		}
+		key, ok := assign.LHS.(*build.Ident)
+		if !ok {
+			continue
+		}
+		if seen[key.Name] {
+			p.addErrorf(p.span(assign).Start, "%s: keyword argument %q repeated", callName(call), key.Name)
+			repeated = true
+		}
+		seen[key.Name] = true
+	}
+	return repeated
+}
+
+// callName renders the callee of call for diagnostics.
+func callName(call *build.CallExpr) string {
+	switch x := call.X.(type) {
+	case *build.Ident:
+		return x.Name
+	case *build.DotExpr:
+		if base, ok := x.X.(*build.Ident); ok {
+			return base.Name + "." + x.Name
+		}
+		return x.Name
+	}
+	return "call"
 }
 
 func (p *Parser) parseInclude(call *build.CallExpr, pos Span) *Include {
