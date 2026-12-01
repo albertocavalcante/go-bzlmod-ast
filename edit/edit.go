@@ -74,6 +74,19 @@ func parseSource(filename string, src []byte) (*parsedSource, error) {
 	return &parsedSource{file: res.File, raw: res.File.Raw().Stmt, errors: res.Errors}, nil
 }
 
+// code returns the source text of every top-level statement except comment
+// blocks, which are detached lines of comment and not statements.
+func (p *parsedSource) code(src []byte, skip map[int]bool) []string {
+	var out []string
+	for i, x := range p.raw {
+		if _, isComment := x.(*build.CommentBlock); isComment || skip[i] {
+			continue
+		}
+		out = append(out, p.rawText(src, i))
+	}
+	return out
+}
+
 func (p *parsedSource) rawText(src []byte, i int) string {
 	s, e := p.raw[i].Span()
 	return string(src[s.Byte:e.Byte])
@@ -105,16 +118,30 @@ func (p *parsedSource) confirm(stmt ast.Statement) error {
 	return fmt.Errorf("%w: %s:%d no longer holds that statement", ErrStale, sp.Start.Filename, sp.Start.Line)
 }
 
-// confirmSpan checks that a fresh parse has a top-level statement exactly at sp
-// (used for extension tag calls, which are not top-level typed statements).
-func (p *parsedSource) confirmSpan(sp ast.Span) (int, error) {
+// confirmTag checks that a fresh parse has an extension tag equal to t at its
+// span and returns the index of the top-level statement that holds it.
+func (p *parsedSource) confirmTag(t ast.ExtensionTag) (int, error) {
+	stale := fmt.Errorf("%w: %s:%d no longer holds that tag", ErrStale, t.Pos.Start.Filename, t.Pos.Start.Line)
+	found := false
+	for _, s := range p.file.Statements {
+		if ue, ok := s.(*ast.UseExtension); ok {
+			for _, ft := range ue.Tags {
+				if ft.Pos.Start.Offset == t.Pos.Start.Offset && ft.Pos.End.Offset == t.Pos.End.Offset && reflect.DeepEqual(ft, t) {
+					found = true
+				}
+			}
+		}
+	}
+	if !found {
+		return -1, stale
+	}
 	for i, x := range p.raw {
 		s, e := x.Span()
-		if s.Byte == sp.Start.Offset && e.Byte == sp.End.Offset {
+		if s.Byte == t.Pos.Start.Offset && e.Byte == t.Pos.End.Offset {
 			return i, nil
 		}
 	}
-	return -1, fmt.Errorf("%w: %s:%d", ErrStale, sp.Start.Filename, sp.Start.Line)
+	return -1, stale
 }
 
 func filenameOf(stmts []ast.Statement) string {
@@ -165,7 +192,7 @@ func RemoveTags(src []byte, filename string, tags ...ast.ExtensionTag) ([]byte, 
 	}
 	var idx []int
 	for _, t := range tags {
-		i, err := p.confirmSpan(t.Pos)
+		i, err := p.confirmTag(t)
 		if err != nil {
 			return nil, err
 		}
@@ -256,12 +283,6 @@ func (p *parsedSource) remove(src []byte, indexes []int) ([]byte, error) {
 			}
 		}
 	}
-	var want []string
-	for i := range p.raw {
-		if !removed[i] {
-			want = append(want, p.rawText(src, i))
-		}
-	}
 	after, err := parseSource(p.file.Path, res)
 	if err != nil {
 		return nil, err
@@ -269,12 +290,8 @@ func (p *parsedSource) remove(src []byte, indexes []int) ([]byte, error) {
 	if err := p.checkNoNewErrors(after); err != nil {
 		return nil, err
 	}
-	var got []string
-	for i := range after.raw {
-		got = append(got, after.rawText(res, i))
-	}
-	if !slices.Equal(got, want) {
-		return nil, invalid("the remaining statements changed: %d expected, %d found", len(want), len(got))
+	if err := checkRemaining(p.code(src, removed), after.code(res, nil)); err != nil {
+		return nil, err
 	}
 	for _, name := range removedNames {
 		if line := after.referenceTo(name); line > 0 {
@@ -284,11 +301,29 @@ func (p *parsedSource) remove(src []byte, indexes []int) ([]byte, error) {
 	return res, nil
 }
 
-// checkNoNewErrors returns the first parse error of after if it has more than
-// p did.
+// checkRemaining requires the statements left after an edit to be exactly the
+// ones expected, so a removal can neither lose nor merge another statement.
+func checkRemaining(want, got []string) error {
+	if !slices.Equal(got, want) {
+		return invalid("the remaining statements changed: %d expected, %d found", len(want), len(got))
+	}
+	return nil
+}
+
+// checkNoNewErrors returns the first parse error of after that p did not
+// already have. Errors are matched by message, not by position, because an
+// edit moves lines and errors are in source order.
 func (p *parsedSource) checkNoNewErrors(after *parsedSource) error {
-	if len(after.errors) > len(p.errors) {
-		return &InvalidResultError{Cause: after.errors[len(p.errors)]}
+	known := make(map[string]int, len(p.errors))
+	for _, e := range p.errors {
+		known[e.Message]++
+	}
+	for _, e := range after.errors {
+		if known[e.Message] > 0 {
+			known[e.Message]--
+			continue
+		}
+		return &InvalidResultError{Cause: e}
 	}
 	return nil
 }
@@ -433,8 +468,8 @@ func ReplaceString(src []byte, owner ast.Statement, arg ast.StringArg, value str
 	if err := p.checkNoNewErrors(after); err != nil {
 		return nil, err
 	}
-	if len(after.raw) != len(p.raw) {
-		return nil, invalid("the number of top-level statements changed from %d to %d", len(p.raw), len(after.raw))
+	if before, now := len(p.code(src, nil)), len(after.code(res, nil)); before != now {
+		return nil, invalid("the number of top-level statements changed from %d to %d", before, now)
 	}
 	return res, nil
 }
@@ -465,7 +500,7 @@ func Append(src []byte, statements ...string) ([]byte, error) {
 	}
 	before, err := parseSource("MODULE.bazel", src)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the source does not parse: %w", errors.Unwrap(err))
 	}
 	after, err := parseSource("MODULE.bazel", res)
 	if err != nil {
