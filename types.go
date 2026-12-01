@@ -10,14 +10,21 @@ import (
 // Position represents a source position for diagnostics. A point;
 // pair it with [Span] when both ends of a token / statement are
 // useful.
+//
+// Offset is the zero-based byte offset into the file's source, so
+// src[Span.Start.Offset:Span.End.Offset] is the spanned text. It is
+// relative to the file named by Filename, which for a statement from
+// an included file is that file, not the root. Line and Column are
+// one-based; Column counts runes, not bytes.
 type Position struct {
 	Filename string
 	Line     int
 	Column   int
+	Offset   int
 }
 
 // Span is a half-open source range [Start, End). Both ends carry
-// Filename, Line, and Column, suitable for rendering underlines,
+// Filename, Line, Column, and Offset, suitable for rendering underlines,
 // fold ranges, or links back to the source.
 //
 // Statements expose their Span via the [Statement] interface; the
@@ -98,6 +105,10 @@ func (b *BazelDep) isStatement() {}
 
 // UseExtension represents a use_extension() call.
 type UseExtension struct {
+	// Pos spans only the use_extension(...) call, not an assignment
+	// around it: for `go = use_extension(...)` the span starts at
+	// `use_extension`, after `go = `. An editor removing the statement
+	// must also remove the assignment.
 	Pos           Span
 	ExtensionFile label.ApparentLabel
 	ExtensionName label.StarlarkIdentifier
@@ -302,6 +313,10 @@ func (e *ExtensionTagCall) isStatement() {}
 // UseRepoRule represents a use_repo_rule() call.
 // Returns a proxy for directly invoking a repository rule.
 type UseRepoRule struct {
+	// Pos spans only the use_repo_rule(...) call, not an assignment
+	// around it: for `http = use_repo_rule(...)` the span starts at
+	// `use_repo_rule`, after `http = `. An editor removing the statement
+	// must also remove the assignment.
 	Pos      Span
 	RuleFile string // The .bzl file containing the rule
 	RuleName string // The repository rule name
