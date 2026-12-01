@@ -1,0 +1,211 @@
+// Package bazelversion parses and orders Bazel module versions as Bazel's
+// Version.parse and compareTo do
+// (src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java).
+// It is kept apart from package label, whose Version has a different
+// contract: it requires a numeric first identifier and treats 1.2 and 1.2.0
+// alike, while Bazel orders 1.2 before 1.2.0.
+//
+// A version is RELEASE[-PRERELEASE][+BUILD]. RELEASE is dot-separated
+// identifiers of [a-zA-Z0-9] and need not start with a digit ("snapshot" and
+// "1.0.patch.3" are valid); PRERELEASE is dot-separated identifiers of
+// [a-zA-Z0-9-]; BUILD is ignored. The empty string is a valid version that
+// sorts above every other, which Bazel uses for a module taken from a
+// non-registry override.
+//
+// "As Bazel does" holds for Bazel 7.6.0 and later in 7.x, 8.2.0 and later in
+// 8.x, and 9.x; earlier releases overflowed on a numeric identifier above
+// 2^31-1. The grammar and order have not changed since.
+package bazelversion
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// pattern is Version.PATTERN. Release and prerelease are matched separately
+// by group, so the release cannot contain '-' and the first '-' starts the
+// prerelease.
+var pattern = regexp.MustCompile(`^([a-zA-Z0-9.]+)(?:-([a-zA-Z0-9.-]+))?(?:\+[a-zA-Z0-9.-]+)?$`)
+
+// ParseError describes a string that is not a Bazel version.
+type ParseError struct {
+	Version string
+	Message string
+}
+
+func (e *ParseError) Error() string { return "bad version " + e.Version + ": " + e.Message }
+
+// Identifier is one dot-separated segment of a release or prerelease.
+type Identifier struct {
+	numeric bool
+	number  uint64
+	text    string
+}
+
+// IsNumeric reports whether the identifier is all ASCII digits, in which case
+// Number holds its value.
+func (i Identifier) IsNumeric() bool { return i.numeric }
+
+// Number returns the value of a numeric identifier, and 0 for any other.
+func (i Identifier) Number() uint64 { return i.number }
+
+// String returns the identifier as written, including leading zeros.
+func (i Identifier) String() string { return i.text }
+
+// Version is a parsed Bazel module version. The zero value is the empty
+// version.
+type Version struct {
+	release    []Identifier
+	prerelease []Identifier
+	normalized string
+}
+
+// Parse parses s. It returns *ParseError for anything Bazel's Version.parse
+// rejects, including an empty identifier ("1..0") and a numeric identifier
+// that does not fit in 64 bits. On error the Version is the zero value, which
+// is the empty version and sorts highest, so check the error before comparing.
+func Parse(s string) (Version, error) {
+	if s == "" {
+		return Version{}, nil
+	}
+	m := pattern.FindStringSubmatch(s)
+	if m == nil {
+		return Version{}, &ParseError{Version: s, Message: "does not match version pattern"}
+	}
+	release, err := parseIdentifiers(s, m[1])
+	if err != nil {
+		return Version{}, err
+	}
+	var prerelease []Identifier
+	normalized := m[1]
+	if m[2] != "" {
+		if prerelease, err = parseIdentifiers(s, m[2]); err != nil {
+			return Version{}, err
+		}
+		normalized += "-" + m[2]
+	}
+	return Version{release: release, prerelease: prerelease, normalized: normalized}, nil
+}
+
+func parseIdentifiers(version, part string) ([]Identifier, error) {
+	segments := strings.Split(part, ".")
+	out := make([]Identifier, len(segments))
+	for i, seg := range segments {
+		if seg == "" {
+			return nil, &ParseError{Version: version, Message: "identifier is empty"}
+		}
+		if !isDigits(seg) {
+			out[i] = Identifier{text: seg}
+			continue
+		}
+		n, err := strconv.ParseUint(seg, 10, 64)
+		if err != nil {
+			return nil, &ParseError{Version: version, Message: "numeric version segment is too large: " + seg}
+		}
+		out[i] = Identifier{numeric: true, number: n, text: seg}
+	}
+	return out, nil
+}
+
+func isDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Release returns the identifiers of the release part.
+func (v Version) Release() []Identifier { return slices.Clone(v.release) }
+
+// Prerelease returns the identifiers of the prerelease part; none for a
+// release.
+func (v Version) Prerelease() []Identifier { return slices.Clone(v.prerelease) }
+
+// String returns the normalized version: the release and prerelease, without
+// build metadata.
+func (v Version) String() string { return v.normalized }
+
+// IsEmpty reports whether v is the empty version.
+func (v Version) IsEmpty() bool { return v.normalized == "" }
+
+// IsPrerelease reports whether v has a prerelease part, which sorts it below
+// the same release without one.
+func (v Version) IsPrerelease() bool { return len(v.prerelease) > 0 }
+
+// Compare returns -1, 0 or 1 as v is lower than, equal to or higher than o,
+// following Version.COMPARATOR (Version.java:182-186): the empty version is
+// highest, then releases, then no-prerelease above prerelease, then
+// prereleases, each as lexicographical lists of identifiers (a prefix is
+// lower). Two versions compare equal exactly when their normalized strings are
+// equal, so build metadata is ignored.
+func (v Version) Compare(o Version) int {
+	if v.IsEmpty() != o.IsEmpty() {
+		if v.IsEmpty() {
+			return 1
+		}
+		return -1
+	}
+	if c := compareIdentifiers(v.release, o.release); c != 0 {
+		return c
+	}
+	if v.IsPrerelease() != o.IsPrerelease() {
+		if v.IsPrerelease() {
+			return -1
+		}
+		return 1
+	}
+	return compareIdentifiers(v.prerelease, o.prerelease)
+}
+
+func compareIdentifiers(a, b []Identifier) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if c := compareIdentifier(a[i], b[i]); c != 0 {
+			return c
+		}
+	}
+	switch {
+	case len(a) < len(b):
+		return -1
+	case len(a) > len(b):
+		return 1
+	}
+	return 0
+}
+
+// compareIdentifier is Version.Identifier.COMPARATOR (Version.java:111-113).
+func compareIdentifier(a, b Identifier) int {
+	if a.numeric != b.numeric {
+		if a.numeric {
+			return -1
+		}
+		return 1
+	}
+	if a.numeric && a.number != b.number {
+		if a.number < b.number {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a.text, b.text)
+}
+
+// Compare compares two parsed versions; see [Version.Compare].
+func Compare(a, b Version) int { return a.Compare(b) }
+
+// CompareStrings compares two version strings, falling back to plain string
+// comparison when either does not parse. With a mix of valid and invalid
+// strings that is not a consistent order (1.9 < 1.10 < 1.5_ < 1.9), so do not
+// sort or take a maximum with it over input that may be invalid: Parse first
+// and handle the error.
+func CompareStrings(a, b string) int {
+	va, errA := Parse(a)
+	vb, errB := Parse(b)
+	if errA != nil || errB != nil {
+		return strings.Compare(a, b)
+	}
+	return va.Compare(vb)
+}
