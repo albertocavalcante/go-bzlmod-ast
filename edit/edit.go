@@ -1,32 +1,53 @@
 // Package edit makes byte-exact edits to a MODULE.bazel source using the spans
 // that package ast records. Everything outside the edited statement is
 // preserved byte for byte, including comments, blank lines, quote style and
-// line endings, and each result is parsed again: an edit that would add a
-// parse error is refused.
+// line endings.
 //
-// The spans a caller passes must come from parsing the same bytes; a mismatch
-// is reported as ErrStale rather than editing the wrong text.
+// Spans are checked, not trusted. A statement or argument passed to an edit
+// must equal what a fresh parse of the same bytes produces at that span, so a
+// span from an earlier parse of a file that has since changed is ErrStale
+// instead of editing whatever now sits at its offsets; parse again after every
+// edit. Each result is parsed too, and an edit that adds a parse error, loses
+// or merges another top-level statement, or leaves a removed name referenced is
+// refused with an error that is ErrInvalidResult and wraps the diagnostic.
 package edit
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
 	ast "github.com/albertocavalcante/go-bzlmod-ast"
+	"github.com/albertocavalcante/go-bzlmod-ast/third_party/buildtools/build"
 )
 
 // ErrStale means a span does not match the source it is applied to, so the
 // source changed since it was parsed (or belongs to another file).
 var ErrStale = errors.New("span does not match the source")
 
-// ErrInvalidResult means the edit would make the file fail to parse.
+// ErrInvalidResult means the edit would make the file invalid. Use errors.As
+// with *InvalidResultError for the diagnostic.
 var ErrInvalidResult = errors.New("edit would produce an invalid MODULE.bazel")
 
+// InvalidResultError carries why an edit's result was refused: the first new
+// parse error, or a description of the statement or reference that broke.
+type InvalidResultError struct{ Cause error }
+
+func (e *InvalidResultError) Error() string { return ErrInvalidResult.Error() + ": " + e.Cause.Error() }
+func (e *InvalidResultError) Unwrap() error { return e.Cause }
+
+// Is makes errors.Is(err, ErrInvalidResult) true.
+func (e *InvalidResultError) Is(target error) bool { return target == ErrInvalidResult }
+
+func invalid(format string, args ...any) error {
+	return &InvalidResultError{Cause: fmt.Errorf(format, args...)}
+}
+
 // DetectEOL returns "\r\n" when CRLF is the dominant line ending in src and
-// "\n" otherwise, including when src has no line endings.
+// "\n" otherwise, including when src has no line endings or CRLF and LF tie.
 func DetectEOL(src []byte) string {
 	crlf := bytes.Count(src, []byte("\r\n"))
 	lf := bytes.Count(src, []byte("\n")) - crlf
@@ -38,39 +59,175 @@ func DetectEOL(src []byte) string {
 
 type interval struct{ start, end int }
 
+// parsedSource is a source with its typed statements and top-level syntax.
+type parsedSource struct {
+	file   *ast.ModuleFile
+	raw    []build.Expr
+	errors []*ast.ParseError
+}
+
+func parseSource(filename string, src []byte) (*parsedSource, error) {
+	res, err := ast.ParseContent(filename, src)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	return &parsedSource{file: res.File, raw: res.File.Raw().Stmt, errors: res.Errors}, nil
+}
+
+func (p *parsedSource) rawText(src []byte, i int) string {
+	s, e := p.raw[i].Span()
+	return string(src[s.Byte:e.Byte])
+}
+
+// rawContaining returns the index of the top-level statement whose bytes
+// contain [start, end), or -1.
+func (p *parsedSource) rawContaining(start, end int) int {
+	for i, x := range p.raw {
+		s, e := x.Span()
+		if s.Byte <= start && end <= e.Byte {
+			return i
+		}
+	}
+	return -1
+}
+
+// confirm checks that stmt is what a fresh parse of src yields at its span.
+func (p *parsedSource) confirm(stmt ast.Statement) error {
+	sp := stmt.Span()
+	for _, s := range p.file.Statements {
+		if t := s.Span(); t.Start.Offset == sp.Start.Offset && t.End.Offset == sp.End.Offset {
+			if reflect.DeepEqual(s, stmt) {
+				return nil
+			}
+			break
+		}
+	}
+	return fmt.Errorf("%w: %s:%d no longer holds that statement", ErrStale, sp.Start.Filename, sp.Start.Line)
+}
+
+// confirmSpan checks that a fresh parse has a top-level statement exactly at sp
+// (used for extension tag calls, which are not top-level typed statements).
+func (p *parsedSource) confirmSpan(sp ast.Span) (int, error) {
+	for i, x := range p.raw {
+		s, e := x.Span()
+		if s.Byte == sp.Start.Offset && e.Byte == sp.End.Offset {
+			return i, nil
+		}
+	}
+	return -1, fmt.Errorf("%w: %s:%d", ErrStale, sp.Start.Filename, sp.Start.Line)
+}
+
+func filenameOf(stmts []ast.Statement) string {
+	for _, s := range stmts {
+		if f := s.Span().Start.Filename; f != "" {
+			return f
+		}
+	}
+	return "MODULE.bazel"
+}
+
 // RemoveStatements removes the given statements. A statement alone on its
 // lines goes with those lines, a trailing comment and the line terminator. A
-// statement sharing a line with others (`a(); b()`) goes with one adjacent
-// ";" and the spaces beside it, so no stray separator is left; if every
-// statement on such a line is removed the whole line goes. For
-// `name = use_extension(...)` and `name = use_repo_rule(...)` the assignment
-// is removed too, because the statement's span covers only the call; the
-// caller is responsible for the statements that use name.
+// statement sharing a line with others (`a(); b()`) goes with one adjacent ";"
+// and the spaces beside it, so no stray separator is left; if every statement
+// on such a line is removed the whole line goes. For `name = use_extension(...)`
+// and `name = use_repo_rule(...)` the assignment is removed with the call. The
+// edit is refused with ErrInvalidResult if a remaining statement still refers
+// to a removed name; [RemoveExtension] removes an extension with its tags and
+// use_repo calls.
 func RemoveStatements(src []byte, stmts ...ast.Statement) ([]byte, error) {
-	cores := make([]interval, 0, len(stmts))
+	p, err := parseSource(filenameOf(stmts), src)
+	if err != nil {
+		return nil, err
+	}
+	var idx []int
 	for _, s := range stmts {
+		if err := p.confirm(s); err != nil {
+			return nil, err
+		}
 		sp := s.Span()
-		if sp.Start.Offset < 0 || sp.End.Offset > len(src) || sp.Start.Offset >= sp.End.Offset {
+		i := p.rawContaining(sp.Start.Offset, sp.End.Offset)
+		if i < 0 {
 			return nil, fmt.Errorf("%w: %s:%d", ErrStale, sp.Start.Filename, sp.Start.Line)
 		}
-		start := sp.Start.Offset
-		switch s.(type) {
-		case *ast.UseExtension, *ast.UseRepoRule:
-			start = assignmentStart(src, start)
-		}
-		cores = append(cores, interval{start, sp.End.Offset})
+		idx = append(idx, i)
 	}
-	slices.SortFunc(cores, func(a, b interval) int { return a.start - b.start })
+	return p.remove(src, idx)
+}
+
+// RemoveTags removes extension tag calls such as `go.download(...)`, located
+// by their Pos in a UseExtension's Tags. Like [RemoveStatements] it refuses a
+// stale span.
+func RemoveTags(src []byte, filename string, tags ...ast.ExtensionTag) ([]byte, error) {
+	p, err := parseSource(filename, src)
+	if err != nil {
+		return nil, err
+	}
+	var idx []int
+	for _, t := range tags {
+		i, err := p.confirmSpan(t.Pos)
+		if err != nil {
+			return nil, err
+		}
+		idx = append(idx, i)
+	}
+	return p.remove(src, idx)
+}
+
+// RemoveExtension removes a use_extension() together with its assignment, its
+// tag calls and the use_repo() calls that name it, found in file, which must be
+// the parse of src.
+func RemoveExtension(src []byte, file *ast.ModuleFile, ue *ast.UseExtension) ([]byte, error) {
+	name := file.Path
+	p, err := parseSource(name, src)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.confirm(ue); err != nil {
+		return nil, err
+	}
+	spans := []ast.Span{ue.Span()}
+	for _, t := range ue.Tags {
+		spans = append(spans, t.Pos)
+	}
+	if ue.Variable != "" {
+		for _, s := range file.Statements {
+			if r, ok := s.(*ast.UseRepo); ok && r.ExtensionVariable == ue.Variable {
+				if err := p.confirm(r); err != nil {
+					return nil, err
+				}
+				spans = append(spans, r.Span())
+			}
+		}
+	}
+	var idx []int
+	for _, sp := range spans {
+		i := p.rawContaining(sp.Start.Offset, sp.End.Offset)
+		if i < 0 {
+			return nil, fmt.Errorf("%w: %s:%d", ErrStale, sp.Start.Filename, sp.Start.Line)
+		}
+		idx = append(idx, i)
+	}
+	return p.remove(src, idx)
+}
+
+// remove deletes the top-level statements at the given indexes of p.raw.
+func (p *parsedSource) remove(src []byte, indexes []int) ([]byte, error) {
+	slices.Sort(indexes)
+	indexes = slices.Compact(indexes)
+
+	cores := make([]interval, 0, len(indexes))
+	for _, i := range indexes {
+		s, e := p.raw[i].Span()
+		cores = append(cores, interval{s.Byte, e.Byte})
+	}
 
 	// Statements joined on one line by ";" are removed as one group.
 	var groups []interval
 	for _, c := range cores {
-		if n := len(groups); n > 0 && c.start >= groups[n-1].end && sameLineSeparator(src[groups[n-1].end:c.start]) {
+		if n := len(groups); n > 0 && sameLineSeparator(src[groups[n-1].end:c.start]) {
 			groups[n-1].end = c.end
 			continue
-		}
-		if n := len(groups); n > 0 && c.start < groups[n-1].end {
-			return nil, fmt.Errorf("%w: overlapping statements", ErrStale)
 		}
 		groups = append(groups, c)
 	}
@@ -88,44 +245,80 @@ func RemoveStatements(src []byte, stmts ...ast.Statement) ([]byte, error) {
 	if len(src) > 0 && src[len(src)-1] != '\n' {
 		res = bytes.TrimSuffix(bytes.TrimSuffix(res, []byte("\n")), []byte("\r"))
 	}
-	return validated(src, res)
+
+	removed := make(map[int]bool, len(indexes))
+	var removedNames []string
+	for _, i := range indexes {
+		removed[i] = true
+		if a, ok := p.raw[i].(*build.AssignExpr); ok {
+			if id, ok := a.LHS.(*build.Ident); ok {
+				removedNames = append(removedNames, id.Name)
+			}
+		}
+	}
+	var want []string
+	for i := range p.raw {
+		if !removed[i] {
+			want = append(want, p.rawText(src, i))
+		}
+	}
+	after, err := parseSource(p.file.Path, res)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.checkNoNewErrors(after); err != nil {
+		return nil, err
+	}
+	var got []string
+	for i := range after.raw {
+		got = append(got, after.rawText(res, i))
+	}
+	if !slices.Equal(got, want) {
+		return nil, invalid("the remaining statements changed: %d expected, %d found", len(want), len(got))
+	}
+	for _, name := range removedNames {
+		if line := after.referenceTo(name); line > 0 {
+			return nil, invalid("%q is still referenced at line %d of the result after its assignment was removed", name, line)
+		}
+	}
+	return res, nil
+}
+
+// checkNoNewErrors returns the first parse error of after if it has more than
+// p did.
+func (p *parsedSource) checkNoNewErrors(after *parsedSource) error {
+	if len(after.errors) > len(p.errors) {
+		return &InvalidResultError{Cause: after.errors[len(p.errors)]}
+	}
+	return nil
+}
+
+// referenceTo returns the line of the first identifier called name in any
+// top-level statement, or 0.
+func (p *parsedSource) referenceTo(name string) int {
+	line := 0
+	for _, x := range p.raw {
+		if _, isAssign := x.(*build.AssignExpr); isAssign {
+			// A new assignment to name is not a reference, but its value may be.
+			x = x.(*build.AssignExpr).RHS
+		}
+		build.Walk(x, func(e build.Expr, _ []build.Expr) {
+			if id, ok := e.(*build.Ident); ok && id.Name == name && line == 0 {
+				s, _ := id.Span()
+				line = s.Line
+			}
+		})
+		if line != 0 {
+			return line
+		}
+	}
+	return 0
 }
 
 // sameLineSeparator reports whether gap is only spaces, tabs and ";", with at
 // least one ";" (two statements on a line must be separated by one).
 func sameLineSeparator(gap []byte) bool {
 	return bytes.Contains(gap, []byte(";")) && len(bytes.Trim(gap, " \t;")) == 0
-}
-
-// assignmentStart moves start back over `identifier =` when the call at start
-// is the right-hand side of a simple assignment that begins its statement.
-func assignmentStart(src []byte, start int) int {
-	i := start
-	for i > 0 && (src[i-1] == ' ' || src[i-1] == '\t') {
-		i--
-	}
-	if i == 0 || src[i-1] != '=' || (i >= 2 && strings.ContainsRune("=!<>", rune(src[i-2]))) {
-		return start
-	}
-	i--
-	for i > 0 && (src[i-1] == ' ' || src[i-1] == '\t') {
-		i--
-	}
-	j := i
-	for j > 0 && isIdentByte(src[j-1]) {
-		j--
-	}
-	if j == i || (src[j] >= '0' && src[j] <= '9') {
-		return start
-	}
-	if j > 0 && src[j-1] != '\n' && src[j-1] != ';' && src[j-1] != ' ' && src[j-1] != '\t' {
-		return start
-	}
-	return j
-}
-
-func isIdentByte(c byte) bool {
-	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // removalInterval widens the statement group g to what must go with it.
@@ -155,12 +348,13 @@ func removalInterval(src []byte, g interval) interval {
 	for rest < len(src) && (src[rest] == ' ' || src[rest] == '\t') {
 		rest++
 	}
-	endsLine := rest >= len(src) || src[rest] == '\n' || src[rest] == '\r' || src[rest] == '#'
+	endsLine := rest >= len(src) || src[rest] == '\n' || src[rest] == '#' || (src[rest] == '\r' && rest+1 < len(src) && src[rest+1] == '\n')
 
 	switch {
 	case atLineStart && endsLine:
+		// The lexer ends a comment only at "\n", so a "\r" belongs to it.
 		if rest < len(src) && src[rest] == '#' {
-			for rest < len(src) && src[rest] != '\n' && src[rest] != '\r' {
+			for rest < len(src) && src[rest] != '\n' {
 				rest++
 			}
 		}
@@ -199,13 +393,13 @@ func removalInterval(src []byte, g interval) interval {
 }
 
 // ReplaceString replaces the text between the quotes of a string literal
-// argument located by package ast (a StringArg of a ModuleDecl or BazelDep),
-// keeping the quote style. The Content span is raw source text, so an escape
-// in the old literal is replaced along with the rest. value is written
-// verbatim and so needs no escaping for any quote style, which is why it must
-// not contain a quote, a backslash or a control character; anything else is
-// refused.
-func ReplaceString(src []byte, arg ast.StringArg, value string) ([]byte, error) {
+// argument of owner (a StringArg of a ModuleDecl or BazelDep), keeping the
+// quote style. owner and arg are checked against a fresh parse of src. The
+// Content span is raw source text, so an escape in the old literal is replaced
+// along with the rest. value is written verbatim and so needs no escaping for
+// any quote style, which is why it must not contain a quote, a backslash or a
+// control character; anything else is refused.
+func ReplaceString(src []byte, owner ast.Statement, arg ast.StringArg, value string) ([]byte, error) {
 	if arg.IsZero() {
 		return nil, errors.New("argument is absent or not a string literal")
 	}
@@ -214,37 +408,40 @@ func ReplaceString(src []byte, arg ast.StringArg, value string) ([]byte, error) 
 			return nil, fmt.Errorf("refusing to write %q into a string literal", value)
 		}
 	}
-	s, e := arg.Content.Start.Offset, arg.Content.End.Offset
-	if s < 0 || e > len(src) || s > e {
-		return nil, fmt.Errorf("%w: %s:%d", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line)
+	p, err := parseSource(owner.Span().Start.Filename, src)
+	if err != nil {
+		return nil, err
 	}
-	// With no escape the raw text is the decoded value; with one it is not,
-	// so the check falls back to the quotes around the content.
-	if raw := src[s:e]; !bytes.Contains(raw, []byte(`\`)) && !bytes.Equal(raw, []byte(arg.Value)) {
-		return nil, fmt.Errorf("%w: %s:%d holds %q, expected %q", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line, raw, arg.Value)
+	if err = p.confirm(owner); err != nil {
+		return nil, err
 	}
-	if !quotesAround(src, arg) {
-		return nil, fmt.Errorf("%w: %s:%d is no longer a string literal", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line)
-	}
-	res := slices.Concat(src[:s], []byte(value), src[e:])
-	return validated(src, res)
-}
-
-// quotesAround reports whether the bytes just outside the content span are
-// quote characters, and the literal begins and ends where the span says.
-func quotesAround(src []byte, arg ast.StringArg) bool {
+	stale := fmt.Errorf("%w: %s:%d is not that literal any more", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line)
 	ls, le := arg.Literal.Start.Offset, arg.Literal.End.Offset
 	cs, ce := arg.Content.Start.Offset, arg.Content.End.Offset
-	if ls < 0 || le > len(src) || cs <= ls || ce >= le {
-		return false
+	o := owner.Span()
+	if ls < o.Start.Offset || le > o.End.Offset || ls >= le || cs <= ls || ce >= le || cs > ce {
+		return nil, stale
 	}
-	before, after := src[cs-1], src[ce]
-	return (before == '"' || before == '\'') && before == after
+	if decoded, _, unquoteErr := build.Unquote(string(src[ls:le])); unquoteErr != nil || decoded != arg.Value {
+		return nil, stale
+	}
+	res := slices.Concat(src[:cs], []byte(value), src[ce:])
+	after, err := parseSource(p.file.Path, res)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.checkNoNewErrors(after); err != nil {
+		return nil, err
+	}
+	if len(after.raw) != len(p.raw) {
+		return nil, invalid("the number of top-level statements changed from %d to %d", len(p.raw), len(after.raw))
+	}
+	return res, nil
 }
 
-// Append adds statements, each given without its line terminator, after the
-// last line of src using src's dominant line ending. A missing final newline
-// stays missing.
+// Append adds statements after the last line of src using src's dominant line
+// ending; newlines inside a statement are converted to it. A missing final
+// newline stays missing.
 func Append(src []byte, statements ...string) ([]byte, error) {
 	if len(statements) == 0 {
 		return bytes.Clone(src), nil
@@ -257,31 +454,25 @@ func Append(src []byte, statements ...string) ([]byte, error) {
 		out.WriteString(eol)
 	}
 	for _, s := range statements {
-		out.WriteString(s)
+		s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+		s = strings.TrimRight(s, "\n")
+		out.WriteString(strings.ReplaceAll(s, "\n", eol))
 		out.WriteString(eol)
 	}
 	res := out.Bytes()
 	if !hadFinalNewline {
 		res = bytes.TrimSuffix(bytes.TrimSuffix(res, []byte("\n")), []byte("\r"))
 	}
-	return validated(src, res)
-}
-
-// validated returns res when it parses with no more errors than src did.
-func validated(src, res []byte) ([]byte, error) {
-	before := parseErrors(src)
-	after := parseErrors(res)
-	if after < 0 || (before >= 0 && after > before) {
-		return nil, ErrInvalidResult
+	before, err := parseSource("MODULE.bazel", src)
+	if err != nil {
+		return nil, err
+	}
+	after, err := parseSource("MODULE.bazel", res)
+	if err != nil {
+		return nil, err
+	}
+	if err := before.checkNoNewErrors(after); err != nil {
+		return nil, err
 	}
 	return res, nil
-}
-
-// parseErrors counts the parse errors of src, or -1 when it does not parse.
-func parseErrors(src []byte) int {
-	r, err := ast.ParseContent("MODULE.bazel", src)
-	if err != nil {
-		return -1
-	}
-	return len(r.Errors)
 }

@@ -112,7 +112,7 @@ func TestReplaceStringKeepsQuoting(t *testing.T) {
 	for _, tt := range tests {
 		f := parse(t, tt.src)
 		dep := depsNamed(f, "a")[0].(*ast.BazelDep)
-		got, err := ReplaceString([]byte(tt.src), dep.VersionArg, "2.0")
+		got, err := ReplaceString([]byte(tt.src), dep, dep.VersionArg, "2.0")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestReplaceStringReplacesEscapedContent(t *testing.T) {
 	src := "bazel_dep(name = \"a\", version = \"1\\x2e0\")\n"
 	f := parse(t, src)
 	dep := depsNamed(f, "a")[0].(*ast.BazelDep)
-	got, err := ReplaceString([]byte(src), dep.VersionArg, "2.0")
+	got, err := ReplaceString([]byte(src), dep, dep.VersionArg, "2.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,14 +142,14 @@ func TestReplaceStringRefusals(t *testing.T) {
 	b := depsNamed(f, "b")[0].(*ast.BazelDep)
 
 	for _, bad := range []string{"1\"", "1'", "1\\", "1\n", "1\x00", "1\x7f"} {
-		if _, err := ReplaceString([]byte(src), a.VersionArg, bad); err == nil {
+		if _, err := ReplaceString([]byte(src), a, a.VersionArg, bad); err == nil {
 			t.Errorf("value %q was accepted", bad)
 		}
 	}
-	if _, err := ReplaceString([]byte(src), b.VersionArg, "2"); err == nil || !strings.Contains(err.Error(), "not a string literal") {
+	if _, err := ReplaceString([]byte(src), b, b.VersionArg, "2"); err == nil || !strings.Contains(err.Error(), "not a string literal") {
 		t.Errorf("non-literal version: error = %v", err)
 	}
-	if _, err := ReplaceString([]byte(strings.Replace(src, `"1"`, `"9"`, 1)), a.VersionArg, "2"); !errors.Is(err, ErrStale) {
+	if _, err := ReplaceString([]byte(strings.Replace(src, `"1"`, `"9"`, 1)), a, a.VersionArg, "2"); !errors.Is(err, ErrStale) {
 		t.Errorf("changed source: error = %v, want ErrStale", err)
 	}
 }
