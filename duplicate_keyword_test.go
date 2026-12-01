@@ -10,13 +10,15 @@ func TestRepeatedKeywordArgumentIsAParseError(t *testing.T) {
 		line    int
 		column  int
 	}{
-		{"bazel_dep name", "bazel_dep(name = \"a\", version = \"1\", name = \"b\")\n", `bazel_dep: keyword argument "name" repeated`, 1, 38},
-		{"bazel_dep version", "bazel_dep(name = \"a\", version = \"1\", version = \"2\")\n", `bazel_dep: keyword argument "version" repeated`, 1, 38},
-		{"module", "module(name = \"m\", name = \"n\")\n", `module: keyword argument "name" repeated`, 1, 20},
-		{"override", "git_override(module_name = \"a\", remote = \"r\", commit = \"c\", commit = \"d\")\n", `git_override: keyword argument "commit" repeated`, 1, 61},
-		{"use_extension assigned", "go = use_extension(\"//:e.bzl\", \"e\", dev_dependency = True, dev_dependency = False)\n", `use_extension: keyword argument "dev_dependency" repeated`, 1, 60},
-		{"tag call", "go.download(version = \"1\", version = \"2\")\n", `go.download: keyword argument "version" repeated`, 1, 28},
-		{"second line", "module(name = \"m\")\nbazel_dep(\n    name = \"a\",\n    name = \"b\",\n)\n", `bazel_dep: keyword argument "name" repeated`, 4, 5},
+		{"bazel_dep name", "bazel_dep(name = \"a\", version = \"1\", name = \"b\")\n", `bazel_dep: duplicate keyword argument: name`, 1, 38},
+		{"bazel_dep version", "bazel_dep(name = \"a\", version = \"1\", version = \"2\")\n", `bazel_dep: duplicate keyword argument: version`, 1, 38},
+		{"module", "module(name = \"m\", name = \"n\")\n", `module: duplicate keyword argument: name`, 1, 20},
+		{"override", "git_override(module_name = \"a\", remote = \"r\", commit = \"c\", commit = \"d\")\n", `git_override: duplicate keyword argument: commit`, 1, 61},
+		{"use_extension assigned", "go = use_extension(\"//:e.bzl\", \"e\", dev_dependency = True, dev_dependency = False)\n", `use_extension: duplicate keyword argument: dev_dependency`, 1, 60},
+		{"tag call", "go.download(version = \"1\", version = \"2\")\n", `go.download: duplicate keyword argument: version`, 1, 28},
+		{"literal ** dict collides with a keyword", "bazel_dep(name = \"a\", **{\"name\": \"b\"})\n", `bazel_dep: duplicate keyword argument: name`, 1, 26},
+		{"literal ** dict repeats its own key", "bazel_dep(**{\"name\": \"a\", \"name\": \"b\"})\n", `bazel_dep: duplicate keyword argument: name`, 1, 27},
+		{"second line", "module(name = \"m\")\nbazel_dep(\n    name = \"a\",\n    name = \"b\",\n)\n", `bazel_dep: duplicate keyword argument: name`, 4, 5},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -48,7 +50,7 @@ func TestDistinctKeywordsAndExpansionsAreNotRepeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range res.Errors {
-		if e.Message == `bazel_dep: keyword argument "name" repeated` {
+		if e.Message == `bazel_dep: duplicate keyword argument: name` {
 			t.Errorf("unexpected repeat error: %v", e)
 		}
 	}

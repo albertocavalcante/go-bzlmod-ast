@@ -28,7 +28,10 @@ func (e *ParseError) Unwrap() error {
 	return e.Wrapped
 }
 
-// ParseResult contains the parsed file and any diagnostics.
+// ParseResult contains the parsed file and any diagnostics. Bazel refuses a
+// file with any of the Errors, so callers that build a module graph should
+// treat a non-empty Errors as fatal rather than use the statements that
+// survived.
 type ParseResult struct {
 	File     *ModuleFile
 	Errors   []*ParseError
@@ -199,25 +202,39 @@ func (p *Parser) parseStatement(expr build.Expr) Statement {
 
 // reportRepeatedKeywords records a parse error for each keyword argument that
 // a call names twice, at the repeated occurrence, and reports whether there
-// was one. Bazel's Starlark evaluator rejects such a call, so the statement is
-// dropped rather than read with whichever occurrence a lookup finds first.
+// was one. Bazel rejects such a call, so the statement is dropped rather than
+// read with whichever occurrence a lookup finds first. A key of a literal
+// `**{...}` argument counts as a keyword, because Bazel fails when it collides
+// with another argument. Only the call's own arguments are checked: a repeat
+// inside a nested call or in a `**` argument that is not a dict literal is not
+// reported. The wording follows Bazel's "duplicate keyword argument: name".
 func (p *Parser) reportRepeatedKeywords(call *build.CallExpr) bool {
 	seen := make(map[string]bool)
 	repeated := false
-	for _, arg := range call.List {
-		assign, ok := arg.(*build.AssignExpr)
-		if !ok {
-			continue
-		}
-		key, ok := assign.LHS.(*build.Ident)
-		if !ok {
-			continue
-		}
-		if seen[key.Name] {
-			p.addErrorf(p.span(assign).Start, "%s: keyword argument %q repeated", callName(call), key.Name)
+	note := func(name string, at build.Expr) {
+		if seen[name] {
+			p.addErrorf(p.span(at).Start, "%s: duplicate keyword argument: %s", callName(call), name)
 			repeated = true
 		}
-		seen[key.Name] = true
+		seen[name] = true
+	}
+	for _, arg := range call.List {
+		switch a := arg.(type) {
+		case *build.AssignExpr:
+			if key, ok := a.LHS.(*build.Ident); ok {
+				note(key.Name, a)
+			}
+		case *build.UnaryExpr:
+			dict, ok := a.X.(*build.DictExpr)
+			if !ok || a.Op != "**" {
+				continue
+			}
+			for _, kv := range dict.List {
+				if key, ok := kv.Key.(*build.StringExpr); ok {
+					note(key.Value, kv)
+				}
+			}
+		}
 	}
 	return repeated
 }

@@ -23,9 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `ParseContent` now records a parse error for a call that names a keyword
-  argument twice (`bazel_dep(name = "a", name = "b")`), at the repeated
-  occurrence, and drops that statement, because Bazel rejects it. Before, the
-  first occurrence won silently.
+  argument twice (`bazel_dep(name = "a", name = "b")`, or a literal
+  `**{"name": ...}` that collides with one), at the repeated occurrence, as
+  `<callee>: duplicate keyword argument: <name>`, and drops that statement.
+  Bazel rejects the whole file, so treat `len(result.Errors) > 0` as fatal:
+  using the remaining statements silently changes the module graph. Before,
+  the first occurrence won silently. Repeats inside nested calls or a
+  non-literal `**` argument are not reported.
 - `ParseContent` now records a parse error for an `include()` call that
   is not one positional string literal (plus an optional literal
   `dev_dependency`), such as `include(label = "...")`, and drops that
