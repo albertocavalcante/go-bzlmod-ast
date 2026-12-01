@@ -152,3 +152,84 @@ func TestCompareStringsFallsBackToTextForInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentifierAccessors(t *testing.T) {
+	v := mustParse(t, "1.0.patch.007-rc.2+build")
+	release, pre := v.Release(), v.Prerelease()
+	if len(release) != 4 || len(pre) != 2 {
+		t.Fatalf("release %d identifiers, prerelease %d; want 4 and 2", len(release), len(pre))
+	}
+	want := []struct {
+		numeric bool
+		number  uint64
+		text    string
+	}{{true, 1, "1"}, {true, 0, "0"}, {false, 0, "patch"}, {true, 7, "007"}}
+	for i, w := range want {
+		if release[i].IsNumeric() != w.numeric || release[i].Number() != w.number || release[i].String() != w.text {
+			t.Errorf("release[%d] = (%v, %d, %q), want (%v, %d, %q)", i, release[i].IsNumeric(), release[i].Number(), release[i].String(), w.numeric, w.number, w.text)
+		}
+	}
+	if pre[0].String() != "rc" || pre[0].IsNumeric() || pre[1].Number() != 2 {
+		t.Errorf("prerelease = %v", pre)
+	}
+	release[0] = Identifier{}
+	if v.Release()[0].String() != "1" {
+		t.Error("Release returned the internal slice")
+	}
+	if len(mustParse(t, "1.0").Prerelease()) != 0 || len(mustParse(t, "").Release()) != 0 {
+		t.Error("a release has no prerelease and the empty version has no release")
+	}
+}
+
+func TestParseErrorYieldsTheEmptyVersion(t *testing.T) {
+	v, err := Parse("1..0")
+	if err == nil || !v.IsEmpty() {
+		t.Errorf("Parse(1..0) = (%q, %v), want the zero Version and an error", v.String(), err)
+	}
+}
+
+// FuzzParse checks properties that must hold for any input: no panic, a
+// parsed version round-trips through its normalized form, and comparison is
+// antisymmetric and equal exactly when the normalized strings are.
+func FuzzParse(f *testing.F) {
+	data, err := os.ReadFile("../testdata/bazelversion/corpus.json")
+	if err != nil {
+		f.Fatal(err)
+	}
+	var c corpus
+	if err := json.Unmarshal(data, &c); err != nil {
+		f.Fatal(err)
+	}
+	var seeds []string
+	for _, v := range c.Valid {
+		seeds = append(seeds, v.In)
+	}
+	for _, v := range c.Invalid {
+		seeds = append(seeds, v.In)
+	}
+	for _, chain := range c.Ascending {
+		seeds = append(seeds, chain.Versions...)
+	}
+	for i, a := range seeds {
+		f.Add(a, seeds[(i+1)%len(seeds)])
+	}
+	f.Fuzz(func(t *testing.T, a, b string) {
+		va, errA := Parse(a)
+		vb, errB := Parse(b)
+		if errA == nil {
+			again, err := Parse(va.String())
+			if err != nil || again.String() != va.String() || again.Compare(va) != 0 {
+				t.Fatalf("Parse(%q).String() = %q does not round-trip: %v", a, va.String(), err)
+			}
+		}
+		if errA != nil || errB != nil {
+			return
+		}
+		if va.Compare(vb) != -vb.Compare(va) {
+			t.Fatalf("Compare(%q, %q) is not antisymmetric", a, b)
+		}
+		if (va.Compare(vb) == 0) != (va.String() == vb.String()) {
+			t.Fatalf("Compare(%q, %q) == 0 is %v but normalized strings %q and %q", a, b, va.Compare(vb) == 0, va.String(), vb.String())
+		}
+	})
+}

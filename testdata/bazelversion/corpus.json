@@ -1,10 +1,16 @@
 {
   "source": {
-    "bazel_release": "7.6.1",
+    "bazel_release": "9.3.3",
     "version_java": "src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java",
-    "version_java_sha256": "e5544ae6cd34b932e15d03b5c4a0a2c7ab4506c4f01142548df4a9c9384e3e60",
+    "version_java_sha256": "a1ebb80424577ce5064d8f5beb8e6b3f6d1d45b98fe127df0d6c6c3e0982f91e",
     "version_test_java": "src/test/java/com/google/devtools/build/lib/bazel/bzlmod/VersionTest.java",
-    "version_test_java_sha256": "b0a8277a563ff1c5bafa77e19422efeac72392e48d4bac53f14e7c3282581a11",
+    "version_test_java_sha256": "67c914acdb35d961bc6db7348b5fbfdc0a6efd837d6921aa1d31d1780e01a7d0",
+    "also_checked": {
+      "bazel_release": "7.6.1",
+      "version_java_sha256": "e5544ae6cd34b932e15d03b5c4a0a2c7ab4506c4f01142548df4a9c9384e3e60",
+      "version_test_java_sha256": "b0a8277a563ff1c5bafa77e19422efeac72392e48d4bac53f14e7c3282581a11",
+      "note": "Version.java differs from 9.3.3 only in AutoValue vs record boilerplate; parse and comparison logic are identical."
+    },
     "note": "Cases tagged bazel-test come from VersionTest.java; cases tagged derived follow from reading Version.java and were not run under a JVM. Change this file only to follow a new Bazel release, with the new hashes."
   },
   "valid": [
@@ -48,7 +54,7 @@
   ],
   "ascending": [
     {"versions": ["1.0", "1.0.0", "1.0.1"], "from": "bazel-test"},
-    {"versions": ["1.0", "1.9", "2.0", "11.0"], "from": "bazel-test"},
+    {"versions": ["1.0", "1.9", "2.0", "3.0", "11.0"], "from": "bazel-test"},
     {"versions": ["1.0-pre", "1.0"], "from": "bazel-test"},
     {"versions": ["1.0", ""], "from": "bazel-test"},
     {"versions": ["1.0-pre+build-kek.lol", ""], "from": "bazel-test"},
