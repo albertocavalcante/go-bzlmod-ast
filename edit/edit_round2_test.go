@@ -144,3 +144,30 @@ func TestRemovalProperty_CommentsBeforeStatements(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveExtensionRefusesAStaleUnassignedExtension(t *testing.T) {
+	// No assignment and no use_repo, so no later check would notice a wrong
+	// removal: only the comparison with a fresh parse can.
+	const src = "use_extension(\"//:e.bzl\", \"e\")\n"
+	f := parse(t, src)
+	ue := extensionOf(t, f)
+	changed := "bazel_dep(name = \"abcdefghijklmnop\", version = \"1\")\n"
+	got, err := RemoveExtension([]byte(changed), f, ue)
+	if !errors.Is(err, ErrStale) || got != nil {
+		t.Errorf("RemoveExtension on changed source = (%q, %v), want ErrStale", got, err)
+	}
+}
+
+func TestAppendNamesAnUnparseableSource(t *testing.T) {
+	_, parseErr := ast.ParseContent("MODULE.bazel", []byte("bazel_dep("))
+	if parseErr == nil {
+		t.Fatal("fixture parses")
+	}
+	_, err := Append([]byte("bazel_dep("), `bazel_dep(name = "a", version = "1")`)
+	if err == nil || err.Error() != "the source does not parse: "+parseErr.Error() {
+		t.Errorf("error = %v, want %q", err, "the source does not parse: "+parseErr.Error())
+	}
+	if errors.Is(err, ErrInvalidResult) {
+		t.Error("an unparseable source is not the edit's fault")
+	}
+}
