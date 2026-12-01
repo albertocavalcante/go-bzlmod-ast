@@ -43,9 +43,13 @@ type StringArg struct {
 	// Literal spans the whole literal: any r prefix, the quotes and the text
 	// between them.
 	Literal Span
-	// Content spans the text between the quotes, excluding the quotes and any
-	// r prefix. Replacing src[Content.Start.Offset:Content.End.Offset] keeps
-	// the author's quoting.
+	// Content spans the raw source text between the quotes, excluding the
+	// quotes and any r prefix. Escapes are not decoded there: for
+	// "1\x2e0" the Content text is `1\x2e0` while Value is "1.0". Replacing
+	// src[Content.Start.Offset:Content.End.Offset] keeps the author's quote
+	// style, but the new text is written verbatim, so it must be valid for that
+	// quote style (no unescaped quote or backslash, no newline in a
+	// single-line literal).
 	Content Span
 }
 
