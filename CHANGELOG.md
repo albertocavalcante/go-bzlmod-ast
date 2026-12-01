@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `edit` — byte-exact edits driven by the spans of package ast:
+  `RemoveStatements`, `RemoveExtension`, `ReplaceString`, `Append` and
+  `DetectEOL`. Spans are verified against a fresh parse of the source (a
+  stale span is `ErrStale`), every result is parsed again, and an edit that
+  adds a parse error, loses or merges another statement, or leaves a removed
+  extension name referenced is refused with `ErrInvalidResult`.
 - `bazelversion` — parse and order Bazel module versions as Bazel's
   `Version.parse` and `compareTo` do: text-first releases such as `snapshot`,
   unsigned 64-bit numeric identifiers, the empty version above all others, and
