@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bazelversion` — parse and order Bazel module versions as Bazel's
+  `Version.parse` and `compareTo` do: text-first releases such as `snapshot`,
+  unsigned 64-bit numeric identifiers, the empty version above all others, and
+  `1.2` below `1.2.0`. `label.Version` is unchanged. The frozen corpus in
+  `testdata/bazelversion/corpus.json` records which cases come from Bazel's
+  `VersionTest` and which were derived by reading `Version.java`.
 - `StringArg` and the `NameArg` / `VersionArg` fields of `ModuleDecl` and
   `BazelDep` — spans of the name and version string literals (whole literal
   and the text between the quotes), so an editor can replace a version in
