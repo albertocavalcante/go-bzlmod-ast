@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `StringArg` and the `NameArg` / `VersionArg` fields of `ModuleDecl` and
+  `BazelDep` — spans of the name and version string literals (whole literal
+  and the text between the quotes), so an editor can replace a version in
+  place and keep the author's quoting. Zero when absent or not a literal. The
+  new fields break unkeyed composite literals of `ModuleDecl` and `BazelDep`.
 - `Position.Offset` — zero-based byte offset of a position into its
   file, so `src[Span.Start.Offset:Span.End.Offset]` is the spanned text.
   Additive; code that builds `Position` with unkeyed fields must add the
