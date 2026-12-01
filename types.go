@@ -34,6 +34,24 @@ type Span struct {
 	End   Position
 }
 
+// StringArg locates the string literal that is the value of a keyword
+// argument, so an editor can replace it in place. The zero value means the
+// argument is absent or its value is not a string literal.
+type StringArg struct {
+	// Value is the decoded string.
+	Value string
+	// Literal spans the whole literal: any r prefix, the quotes and the text
+	// between them.
+	Literal Span
+	// Content spans the text between the quotes, excluding the quotes and any
+	// r prefix. Replacing src[Content.Start.Offset:Content.End.Offset] keeps
+	// the author's quoting.
+	Content Span
+}
+
+// IsZero reports whether the argument is absent or not a string literal.
+func (a StringArg) IsZero() bool { return a.Literal.Start.Line == 0 }
+
 // ModuleFile represents a parsed MODULE.bazel file.
 type ModuleFile struct {
 	Path       string
@@ -79,6 +97,8 @@ type ModuleDecl struct {
 	CompatibilityLevel int
 	RepoName           label.ApparentRepo
 	BazelCompatibility []string
+	// NameArg and VersionArg locate the name and version string literals.
+	NameArg, VersionArg StringArg
 }
 
 func (m *ModuleDecl) Span() Span   { return m.Pos }
@@ -86,7 +106,9 @@ func (m *ModuleDecl) isStatement() {}
 
 // BazelDep represents a bazel_dep() declaration.
 type BazelDep struct {
-	Pos                   Span
+	Pos Span
+	// NameArg and VersionArg locate the name and version string literals.
+	NameArg, VersionArg   StringArg
 	Name                  label.Module
 	Version               label.Version
 	MaxCompatibilityLevel int

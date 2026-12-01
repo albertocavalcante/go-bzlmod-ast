@@ -271,7 +271,7 @@ func (p *Parser) parseExtensionTagCall(call *build.CallExpr, dotExpr *build.DotE
 }
 
 func (p *Parser) parseModule(call *build.CallExpr, pos Span) *ModuleDecl {
-	decl := &ModuleDecl{Pos: pos}
+	decl := &ModuleDecl{Pos: pos, NameArg: p.stringArg(call, "name"), VersionArg: p.stringArg(call, "version")}
 
 	if name := buildutil.String(call, "name"); name != "" {
 		m, err := label.NewModule(name)
@@ -308,7 +308,7 @@ func (p *Parser) parseModule(call *build.CallExpr, pos Span) *ModuleDecl {
 }
 
 func (p *Parser) parseBazelDep(call *build.CallExpr, pos Span) *BazelDep {
-	dep := &BazelDep{Pos: pos}
+	dep := &BazelDep{Pos: pos, NameArg: p.stringArg(call, "name"), VersionArg: p.stringArg(call, "version")}
 
 	name := buildutil.String(call, "name")
 	if name == "" {
@@ -721,6 +721,43 @@ func (p *Parser) span(expr build.Expr) Span {
 		Start: Position{Filename: p.filename, Line: start.Line, Column: start.LineRune, Offset: start.Byte},
 		End:   Position{Filename: p.filename, Line: end.Line, Column: end.LineRune, Offset: end.Byte},
 	}
+}
+
+// stringArg locates the string literal value of the first keyword argument
+// called name, or returns the zero StringArg when there is none.
+func (p *Parser) stringArg(call *build.CallExpr, name string) StringArg {
+	for _, arg := range call.List {
+		assign, ok := arg.(*build.AssignExpr)
+		if !ok {
+			continue
+		}
+		if key, ok := assign.LHS.(*build.Ident); !ok || key.Name != name {
+			continue
+		}
+		str, ok := assign.RHS.(*build.StringExpr)
+		if !ok {
+			return StringArg{}
+		}
+		literal := p.span(str)
+		skip := 1
+		if str.TripleQuote {
+			skip = 3
+		}
+		if tok := str.Token; tok != "" && (tok[0] == 'r' || tok[0] == 'R') {
+			skip++
+		}
+		closing := 1
+		if str.TripleQuote {
+			closing = 3
+		}
+		content := literal
+		content.Start.Column += skip
+		content.Start.Offset += skip
+		content.End.Column -= closing
+		content.End.Offset -= closing
+		return StringArg{Value: str.Value, Literal: literal, Content: content}
+	}
+	return StringArg{}
 }
 
 func (p *Parser) addErrorf(pos Position, format string, args ...any) {
