@@ -176,6 +176,10 @@ func TestIdentifierAccessors(t *testing.T) {
 	if v.Release()[0].String() != "1" {
 		t.Error("Release returned the internal slice")
 	}
+	pre[0] = Identifier{}
+	if v.Prerelease()[0].String() != "rc" {
+		t.Error("Prerelease returned the internal slice")
+	}
 	if len(mustParse(t, "1.0").Prerelease()) != 0 || len(mustParse(t, "").Release()) != 0 {
 		t.Error("a release has no prerelease and the empty version has no release")
 	}

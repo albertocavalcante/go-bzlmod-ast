@@ -137,7 +137,7 @@ func (v Version) IsEmpty() bool { return v.normalized == "" }
 func (v Version) IsPrerelease() bool { return len(v.prerelease) > 0 }
 
 // Compare returns -1, 0 or 1 as v is lower than, equal to or higher than o,
-// following Version.COMPARATOR (Version.java:182-186): the empty version is
+// following Version.COMPARATOR (Version.java@9.3.3:182-186): the empty version is
 // highest, then releases, then no-prerelease above prerelease, then
 // prereleases, each as lexicographical lists of identifiers (a prefix is
 // lower). Two versions compare equal exactly when their normalized strings are
@@ -176,7 +176,7 @@ func compareIdentifiers(a, b []Identifier) int {
 	return 0
 }
 
-// compareIdentifier is Version.Identifier.COMPARATOR (Version.java:111-113).
+// compareIdentifier is Version.Identifier.COMPARATOR (Version.java@9.3.3:111-114).
 func compareIdentifier(a, b Identifier) int {
 	if a.numeric != b.numeric {
 		if a.numeric {
