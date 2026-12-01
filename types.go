@@ -105,6 +105,10 @@ func (b *BazelDep) isStatement() {}
 
 // UseExtension represents a use_extension() call.
 type UseExtension struct {
+	// Pos spans only the use_extension(...) call, not an assignment
+	// around it: for `go = use_extension(...)` the span starts at
+	// `use_extension`, after `go = `. An editor removing the statement
+	// must also remove the assignment.
 	Pos           Span
 	ExtensionFile label.ApparentLabel
 	ExtensionName label.StarlarkIdentifier
@@ -309,6 +313,10 @@ func (e *ExtensionTagCall) isStatement() {}
 // UseRepoRule represents a use_repo_rule() call.
 // Returns a proxy for directly invoking a repository rule.
 type UseRepoRule struct {
+	// Pos spans only the use_repo_rule(...) call, not an assignment
+	// around it: for `http = use_repo_rule(...)` the span starts at
+	// `use_repo_rule`, after `http = `. An editor removing the statement
+	// must also remove the assignment.
 	Pos      Span
 	RuleFile string // The .bzl file containing the rule
 	RuleName string // The repository rule name

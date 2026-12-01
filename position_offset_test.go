@@ -1,8 +1,10 @@
 package ast
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"unicode/utf8"
 )
 
@@ -59,5 +61,35 @@ func TestSpanColumnCountsRunesWhileOffsetCountsBytes(t *testing.T) {
 	}
 	if wantColumn == len(prefix)-lineStart+1 {
 		t.Fatal("fixture does not distinguish runes from bytes")
+	}
+}
+
+func TestSpanOffsetsInIncludedFilesAreRelativeToThatFile(t *testing.T) {
+	included := "# ünï ö\nbazel_dep(name = \"a\", version = \"1\")\n"
+	fsys := fstest.MapFS{
+		"MODULE.bazel":   {Data: []byte("# rööt\nmodule(name = \"m\")\ninclude(\"//:x.MODULE.bazel\")\n")},
+		"x.MODULE.bazel": {Data: []byte(included)},
+	}
+	res, err := ParseWithIncludes(context.Background(), fsys, IncludeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, es := range res.Statements {
+		dep, ok := es.Statement.(*BazelDep)
+		if !ok {
+			continue
+		}
+		found = true
+		sp := dep.Span()
+		if sp.Start.Filename != "x.MODULE.bazel" {
+			t.Errorf("filename = %q, want x.MODULE.bazel", sp.Start.Filename)
+		}
+		if got := included[sp.Start.Offset:sp.End.Offset]; got != `bazel_dep(name = "a", version = "1")` {
+			t.Errorf("spanned text = %q", got)
+		}
+	}
+	if !found {
+		t.Fatal("included bazel_dep not found")
 	}
 }
