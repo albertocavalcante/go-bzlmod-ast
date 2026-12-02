@@ -202,13 +202,17 @@ type Override interface {
 
 // SingleVersionOverride represents single_version_override().
 type SingleVersionOverride struct {
-	Pos        Span
-	Module     label.Module
-	Version    label.Version
-	Registry   string
-	Patches    []string
-	PatchCmds  []string
-	PatchStrip int
+	Pos    Span
+	Module label.Module
+	// Version is the pinned version as a label.Version, the zero value when
+	// label.Version cannot hold it (such as "snapshot") or none is set.
+	// BazelVersion is the parsed version, empty when none is set; prefer it.
+	Version      label.Version
+	BazelVersion bazelversion.Version
+	Registry     string
+	Patches      []string
+	PatchCmds    []string
+	PatchStrip   int
 }
 
 func (o *SingleVersionOverride) Span() Span               { return o.Pos }
@@ -218,10 +222,14 @@ func (o *SingleVersionOverride) isOverride()              {}
 
 // MultipleVersionOverride represents multiple_version_override().
 type MultipleVersionOverride struct {
-	Pos      Span
-	Module   label.Module
-	Versions []label.Version
-	Registry string
+	Pos    Span
+	Module label.Module
+	// Versions holds the allowed versions label.Version can represent, so it
+	// can be shorter than the declaration. BazelVersions holds every allowed
+	// version, in order; prefer it.
+	Versions      []label.Version
+	BazelVersions []bazelversion.Version
+	Registry      string
 }
 
 func (o *MultipleVersionOverride) Span() Span               { return o.Pos }
