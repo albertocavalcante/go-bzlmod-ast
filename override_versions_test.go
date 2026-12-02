@@ -84,6 +84,11 @@ func TestMultipleVersionOverrideNeedsTwoVersions(t *testing.T) {
 		{"two equal", `multiple_version_override(module_name = "b", versions = ["1.0", "1.0"])`, ""},
 		{"a computed list is evaluated by Bazel", `multiple_version_override(module_name = "b", versions = VERSIONS)`, ""},
 		{"a list with a computed element is evaluated by Bazel", `multiple_version_override(module_name = "b", versions = ["1.0", V])`, ""},
+		{"a ** dict literal is evaluated by Bazel", `multiple_version_override(module_name = "b", **{"versions": ["1.0", "2.0"]})`, ""},
+		{"a ** argument is evaluated by Bazel", `multiple_version_override(module_name = "b", **kw)`, ""},
+		{"a * argument is evaluated by Bazel", `multiple_version_override(module_name = "b", *args)`, ""},
+		{"an invalid version is the error, not the count", `multiple_version_override(module_name = "b", versions = ["1..0"])`, "multiple_version_override: invalid version \"1..0\": bad version 1..0: identifier is empty"},
+		{"an invalid version among two is the error, not the count", `multiple_version_override(module_name = "b", versions = ["1.0", "1..0"])`, "multiple_version_override: invalid version \"1..0\": bad version 1..0: identifier is empty"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
