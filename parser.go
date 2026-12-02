@@ -532,6 +532,15 @@ func (p *Parser) parseMultipleVersionOverride(call *build.CallExpr, pos Span) *M
 
 	override := &MultipleVersionOverride{Pos: pos, Module: m}
 
+	// Bazel 9.3.3 (ModuleFileGlobals.multipleVersionOverride) rejects fewer than
+	// two versions. A list that is not a literal of strings is evaluated by
+	// Bazel, so it cannot be counted here.
+	switch n, literal := literalListLen(call, "versions"); {
+	case !literal:
+	case n < 2:
+		p.addErrorf(pos.Start, "multiple_version_override: must specify at least 2 versions, found %d", n)
+	}
+
 	for _, vs := range buildutil.StringList(call, "versions") {
 		bv, err := bazelversion.Parse(vs)
 		if err != nil {
@@ -547,6 +556,32 @@ func (p *Parser) parseMultipleVersionOverride(call *build.CallExpr, pos Span) *M
 	override.Registry = buildutil.String(call, "registry")
 
 	return override
+}
+
+// literalListLen returns the length of the keyword argument called name when
+// it is absent (0) or a list literal whose elements are all string literals.
+func literalListLen(call *build.CallExpr, name string) (n int, literal bool) {
+	for _, arg := range call.List {
+		assign, ok := arg.(*build.AssignExpr)
+		if !ok {
+			continue
+		}
+		key, isIdent := assign.LHS.(*build.Ident)
+		if !isIdent || key.Name != name {
+			continue
+		}
+		list, isList := assign.RHS.(*build.ListExpr)
+		if !isList {
+			return 0, false
+		}
+		for _, elem := range list.List {
+			if _, isString := elem.(*build.StringExpr); !isString {
+				return 0, false
+			}
+		}
+		return len(list.List), true
+	}
+	return 0, true
 }
 
 // gitOverrideKnownKwargs lists the kwargs that GitOverride captures as

@@ -70,3 +70,37 @@ func TestMultipleVersionOverrideKeepsTheValidVersionsAroundAnInvalidOne(t *testi
 		t.Errorf("BazelVersions = %v, want [1.0 2.0]: the valid versions are kept and the error is reported", got)
 	}
 }
+
+// Bazel 9.3.3 (ModuleFileGlobals.multipleVersionOverride) rejects a
+// multiple_version_override with fewer than two versions.
+func TestMultipleVersionOverrideNeedsTwoVersions(t *testing.T) {
+	tests := []struct {
+		name, src, want string // want is the exact error message, empty for none
+	}{
+		{"none", `multiple_version_override(module_name = "b")`, "multiple_version_override: must specify at least 2 versions, found 0"},
+		{"empty list", `multiple_version_override(module_name = "b", versions = [])`, "multiple_version_override: must specify at least 2 versions, found 0"},
+		{"one", `multiple_version_override(module_name = "b", versions = ["1.0"])`, "multiple_version_override: must specify at least 2 versions, found 1"},
+		{"two", `multiple_version_override(module_name = "b", versions = ["1.0", "2.0"])`, ""},
+		{"two equal", `multiple_version_override(module_name = "b", versions = ["1.0", "1.0"])`, ""},
+		{"a computed list is evaluated by Bazel", `multiple_version_override(module_name = "b", versions = VERSIONS)`, ""},
+		{"a list with a computed element is evaluated by Bazel", `multiple_version_override(module_name = "b", versions = ["1.0", V])`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := ParseContent("MODULE.bazel", []byte(tt.src+"\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range res.Errors {
+				got = append(got, e.Message)
+			}
+			switch {
+			case tt.want == "" && len(got) != 0:
+				t.Errorf("errors = %v, want none", got)
+			case tt.want != "" && (len(got) != 1 || got[0] != tt.want):
+				t.Errorf("errors = %v, want %q", got, tt.want)
+			}
+		})
+	}
+}
