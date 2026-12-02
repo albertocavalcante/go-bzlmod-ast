@@ -164,7 +164,7 @@ func (v Version) Compare(o Version) int {
 		}
 		return -1
 	}
-	if c := compareIdentifiers(v.releaseIDs(), o.releaseIDs()); c != 0 {
+	if c := compareIdentifierLists(v.normalized[:v.releaseLen], o.normalized[:o.releaseLen]); c != 0 {
 		return c
 	}
 	if v.IsPrerelease() != o.IsPrerelease() {
@@ -173,39 +173,58 @@ func (v Version) Compare(o Version) int {
 		}
 		return 1
 	}
-	return compareIdentifiers(v.prereleaseIDs(), o.prereleaseIDs())
+	if !v.IsPrerelease() {
+		return 0
+	}
+	return compareIdentifierLists(v.normalized[v.releaseLen+1:], o.normalized[o.releaseLen+1:])
 }
 
-func compareIdentifiers(a, b []Identifier) int {
-	for i := 0; i < len(a) && i < len(b); i++ {
-		if c := compareIdentifier(a[i], b[i]); c != 0 {
+// compareIdentifierLists compares two dot-separated lists of identifiers, as
+// lexicographical(Identifier.COMPARATOR) does, reading the validated strings in
+// place so a comparison allocates nothing: the first differing identifier
+// decides, and a list that is a prefix of the other is lower.
+func compareIdentifierLists(a, b string) int {
+	for a != "" && b != "" {
+		var x, y string
+		x, a, _ = strings.Cut(a, ".")
+		y, b, _ = strings.Cut(b, ".")
+		if c := compareIdentifierText(x, y); c != 0 {
 			return c
 		}
 	}
 	switch {
-	case len(a) < len(b):
+	case a == "" && b != "":
 		return -1
-	case len(a) > len(b):
+	case a != "" && b == "":
 		return 1
 	}
 	return 0
 }
 
-// compareIdentifier is Version.Identifier.COMPARATOR (Version.java@9.3.3:111-114).
-func compareIdentifier(a, b Identifier) int {
-	if a.numeric != b.numeric {
-		if a.numeric {
+// compareIdentifierText is Version.Identifier.COMPARATOR
+// (Version.java@9.3.3:111-114) on two validated identifiers: digits-only
+// identifiers sort before others and compare as unsigned numbers, then as text.
+func compareIdentifierText(x, y string) int {
+	xn, yn := isDigits(x), isDigits(y)
+	if xn != yn {
+		if xn {
 			return -1
 		}
 		return 1
 	}
-	if a.numeric && a.number != b.number {
-		if a.number < b.number {
-			return -1
+	if xn {
+		// Both fit in 64 bits (checked by Parse), so a shorter digit string
+		// without leading zeros is the smaller number; compare numerically.
+		nx, _ := strconv.ParseUint(x, 10, 64)
+		ny, _ := strconv.ParseUint(y, 10, 64)
+		if nx != ny {
+			if nx < ny {
+				return -1
+			}
+			return 1
 		}
-		return 1
 	}
-	return strings.Compare(a.text, b.text)
+	return strings.Compare(x, y)
 }
 
 // Compare compares two parsed versions; see [Version.Compare].

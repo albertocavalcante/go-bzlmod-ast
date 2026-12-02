@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `BazelDep.BazelVersion` and `ModuleDecl.BazelVersion` — the declared version
   parsed with `bazelversion`. `Version` (a `label.Version`) stays for
   compatibility and is the zero value when `label.Version` cannot hold the
-  version, such as `snapshot`.
+  version, such as `snapshot`. Consumers should read `BazelVersion` instead of
+  `Version`: with `Version`, a `snapshot` dependency looks like one with no
+  version.
 - `edit` — byte-exact edits driven by the spans of package ast:
   `RemoveStatements`, `RemoveExtension`, `ReplaceString`, `Append` and
   `DetectEOL`. Spans are verified against a fresh parse of the source (a
