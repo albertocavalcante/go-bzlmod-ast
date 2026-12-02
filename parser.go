@@ -532,10 +532,12 @@ func (p *Parser) parseMultipleVersionOverride(call *build.CallExpr, pos Span) *M
 
 	override := &MultipleVersionOverride{Pos: pos, Module: m}
 
+	invalid := 0
 	for _, vs := range buildutil.StringList(call, "versions") {
 		bv, err := bazelversion.Parse(vs)
 		if err != nil {
 			p.addErrorf(pos.Start, "multiple_version_override: invalid version %q: %v", vs, err)
+			invalid++
 			continue
 		}
 		override.BazelVersions = append(override.BazelVersions, bv)
@@ -544,9 +546,47 @@ func (p *Parser) parseMultipleVersionOverride(call *build.CallExpr, pos Span) *M
 		}
 	}
 
+	// Bazel 9.3.3 (ModuleFileGlobals.multipleVersionOverride) counts the parsed
+	// versions after parsing them, so a call with an invalid version fails on
+	// that, not on the count. A call whose arguments Bazel has to evaluate
+	// cannot be counted here.
+	if invalid == 0 && listIsCountable(call, "versions") && len(override.BazelVersions) < 2 {
+		p.addErrorf(pos.Start, "multiple_version_override: must specify at least 2 versions, found %d", len(override.BazelVersions))
+	}
+
 	override.Registry = buildutil.String(call, "registry")
 
 	return override
+}
+
+// listIsCountable reports whether the keyword argument called name is absent
+// or a list of string literals, and the call has no * or ** argument that
+// could supply it.
+func listIsCountable(call *build.CallExpr, name string) bool {
+	for _, arg := range call.List {
+		if _, star := arg.(*build.UnaryExpr); star {
+			return false
+		}
+		assign, ok := arg.(*build.AssignExpr)
+		if !ok {
+			continue
+		}
+		key, isIdent := assign.LHS.(*build.Ident)
+		if !isIdent || key.Name != name {
+			continue
+		}
+		list, isList := assign.RHS.(*build.ListExpr)
+		if !isList {
+			return false
+		}
+		for _, elem := range list.List {
+			if _, isString := elem.(*build.StringExpr); !isString {
+				return false
+			}
+		}
+		return true
+	}
+	return true
 }
 
 // gitOverrideKnownKwargs lists the kwargs that GitOverride captures as

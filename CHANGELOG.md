@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `ParseContent` records a parse error for a `multiple_version_override` whose
+  `versions` is a list of string literals with fewer than two entries, as Bazel
+  9.3.3 rejects it (`ModuleFileGlobals.multipleVersionOverride`). A `versions`
+  argument that is not such a literal list is left to Bazel. The statement is
+  kept, like one with an invalid version, so treat a non-empty `Errors` as fatal.
 - `single_version_override` and `multiple_version_override` validate their
   versions with `bazelversion`, as `bazel_dep` and `module` do: `snapshot` is
   accepted, and a version Bazel rejects (such as `1.0-a_b`) is an error.
