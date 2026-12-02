@@ -51,3 +51,22 @@ func TestOverrideVersionsRejectWhatBazelRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestMultipleVersionOverrideKeepsTheValidVersionsAroundAnInvalidOne(t *testing.T) {
+	const src = "multiple_version_override(module_name = \"b\", versions = [\"1.0\", \"1..0\", \"2.0\"])\n"
+	res, err := ParseContent("MODULE.bazel", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Errors) != 1 {
+		t.Fatalf("errors = %v, want exactly one", res.Errors)
+	}
+	mvo := res.File.Statements[0].(*MultipleVersionOverride)
+	var got []string
+	for _, v := range mvo.BazelVersions {
+		got = append(got, v.String())
+	}
+	if len(got) != 2 || got[0] != "1.0" || got[1] != "2.0" {
+		t.Errorf("BazelVersions = %v, want [1.0 2.0]: the valid versions are kept and the error is reported", got)
+	}
+}
