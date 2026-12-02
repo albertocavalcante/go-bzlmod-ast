@@ -19,7 +19,6 @@ package bazelversion
 
 import (
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -55,11 +54,11 @@ func (i Identifier) Number() uint64 { return i.number }
 func (i Identifier) String() string { return i.text }
 
 // Version is a parsed Bazel module version. The zero value is the empty
-// version.
+// version. A Version is comparable with ==, which is true exactly when
+// Compare is 0 (the normalized strings are equal), so it can be a map key.
 type Version struct {
-	release    []Identifier
-	prerelease []Identifier
 	normalized string
+	releaseLen int // length of the release part of normalized
 }
 
 // Parse parses s. It returns *ParseError for anything Bazel's Version.parse
@@ -74,19 +73,17 @@ func Parse(s string) (Version, error) {
 	if m == nil {
 		return Version{}, &ParseError{Version: s, Message: "does not match version pattern"}
 	}
-	release, err := parseIdentifiers(s, m[1])
-	if err != nil {
+	if _, err := parseIdentifiers(s, m[1]); err != nil {
 		return Version{}, err
 	}
-	var prerelease []Identifier
 	normalized := m[1]
 	if m[2] != "" {
-		if prerelease, err = parseIdentifiers(s, m[2]); err != nil {
+		if _, err := parseIdentifiers(s, m[2]); err != nil {
 			return Version{}, err
 		}
 		normalized += "-" + m[2]
 	}
-	return Version{release: release, prerelease: prerelease, normalized: normalized}, nil
+	return Version{normalized: normalized, releaseLen: len(m[1])}, nil
 }
 
 func parseIdentifiers(version, part string) ([]Identifier, error) {
@@ -119,11 +116,11 @@ func isDigits(s string) bool {
 }
 
 // Release returns the identifiers of the release part.
-func (v Version) Release() []Identifier { return slices.Clone(v.release) }
+func (v Version) Release() []Identifier { return v.releaseIDs() }
 
 // Prerelease returns the identifiers of the prerelease part; none for a
 // release.
-func (v Version) Prerelease() []Identifier { return slices.Clone(v.prerelease) }
+func (v Version) Prerelease() []Identifier { return v.prereleaseIDs() }
 
 // String returns the normalized version: the release and prerelease, without
 // build metadata.
@@ -134,7 +131,25 @@ func (v Version) IsEmpty() bool { return v.normalized == "" }
 
 // IsPrerelease reports whether v has a prerelease part, which sorts it below
 // the same release without one.
-func (v Version) IsPrerelease() bool { return len(v.prerelease) > 0 }
+func (v Version) IsPrerelease() bool { return v.releaseLen < len(v.normalized) }
+
+// releaseIDs and prereleaseIDs re-read the identifiers of an already validated
+// normalized string, so they cannot fail.
+func (v Version) releaseIDs() []Identifier {
+	if v.normalized == "" {
+		return nil
+	}
+	ids, _ := parseIdentifiers(v.normalized, v.normalized[:v.releaseLen])
+	return ids
+}
+
+func (v Version) prereleaseIDs() []Identifier {
+	if !v.IsPrerelease() {
+		return nil
+	}
+	ids, _ := parseIdentifiers(v.normalized, v.normalized[v.releaseLen+1:])
+	return ids
+}
 
 // Compare returns -1, 0 or 1 as v is lower than, equal to or higher than o,
 // following Version.COMPARATOR (Version.java@9.3.3:182-186): the empty version is
@@ -149,7 +164,7 @@ func (v Version) Compare(o Version) int {
 		}
 		return -1
 	}
-	if c := compareIdentifiers(v.release, o.release); c != 0 {
+	if c := compareIdentifiers(v.releaseIDs(), o.releaseIDs()); c != 0 {
 		return c
 	}
 	if v.IsPrerelease() != o.IsPrerelease() {
@@ -158,7 +173,7 @@ func (v Version) Compare(o Version) int {
 		}
 		return 1
 	}
-	return compareIdentifiers(v.prerelease, o.prerelease)
+	return compareIdentifiers(v.prereleaseIDs(), o.prereleaseIDs())
 }
 
 func compareIdentifiers(a, b []Identifier) int {

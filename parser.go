@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 
+	"github.com/albertocavalcante/go-bzlmod-ast/bazelversion"
 	"github.com/albertocavalcante/go-bzlmod-ast/buildutil"
 	"github.com/albertocavalcante/go-bzlmod-ast/label"
 	"github.com/albertocavalcante/go-bzlmod-ast/third_party/buildtools/build"
@@ -345,11 +346,12 @@ func (p *Parser) parseModule(call *build.CallExpr, pos Span) *ModuleDecl {
 	}
 
 	if version := buildutil.String(call, "version"); version != "" {
-		v, err := label.NewVersion(version)
+		bv, err := bazelversion.Parse(version)
 		if err != nil {
 			p.addErrorf(pos.Start, "invalid module version: %v", err)
 		} else {
-			decl.Version = v
+			decl.BazelVersion = bv
+			decl.Version = labelVersion(version)
 		}
 	}
 
@@ -367,6 +369,17 @@ func (p *Parser) parseModule(call *build.CallExpr, pos Span) *ModuleDecl {
 	decl.BazelCompatibility = buildutil.StringList(call, "bazel_compatibility")
 
 	return decl
+}
+
+// labelVersion converts a version Bazel accepts to a label.Version, which is
+// narrower (it needs a numeric first identifier), and is the zero Version when
+// it cannot represent it.
+func labelVersion(s string) label.Version {
+	v, err := label.NewVersion(s)
+	if err != nil {
+		return label.Version{}
+	}
+	return v
 }
 
 func (p *Parser) parseBazelDep(call *build.CallExpr, pos Span) *BazelDep {
@@ -390,12 +403,13 @@ func (p *Parser) parseBazelDep(call *build.CallExpr, pos Span) *BazelDep {
 		// Missing version is valid when using local_path_override or other overrides
 		p.addWarningf(pos.Start, "bazel_dep: missing 'version' attribute for %s (valid if using override)", name)
 	} else {
-		v, err := label.NewVersion(version)
+		bv, err := bazelversion.Parse(version)
 		if err != nil {
 			p.addErrorf(pos.Start, "bazel_dep: invalid version for %s: %v", name, err)
 			return nil
 		}
-		dep.Version = v
+		dep.BazelVersion = bv
+		dep.Version = labelVersion(version)
 	}
 
 	dep.MaxCompatibilityLevel = buildutil.Int(call, "max_compatibility_level")

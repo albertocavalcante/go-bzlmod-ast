@@ -237,3 +237,22 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestVersionIsComparableAndEqualityMatchesCompare(t *testing.T) {
+	a, b, c := mustParse(t, "1.0+build1"), mustParse(t, "1.0+build2"), mustParse(t, "1.0.0")
+	if a != b {
+		t.Error("versions that differ only in build metadata should be ==")
+	}
+	if a == c {
+		t.Error("1.0 and 1.0.0 are different versions")
+	}
+	seen := map[Version]string{a: "a"}
+	seen[b] = "b"
+	if len(seen) != 1 || seen[a] != "b" {
+		t.Errorf("a Version should work as a map key, got %v", seen)
+	}
+	var zero Version
+	if zero != mustParse(t, "") {
+		t.Error("the zero Version is the empty version")
+	}
+}

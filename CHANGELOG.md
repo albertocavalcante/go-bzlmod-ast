@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BazelDep.BazelVersion` and `ModuleDecl.BazelVersion` — the declared version
+  parsed with `bazelversion`. `Version` (a `label.Version`) stays for
+  compatibility and is the zero value when `label.Version` cannot hold the
+  version, such as `snapshot`.
 - `edit` — byte-exact edits driven by the spans of package ast:
   `RemoveStatements`, `RemoveExtension`, `ReplaceString`, `Append` and
   `DetectEOL`. Spans are verified against a fresh parse of the source (a
@@ -39,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `ParseContent` validates the version of `bazel_dep` and `module` with
+  `bazelversion` (Bazel 9.3.3's `Version.parse`) instead of `label.NewVersion`.
+  Text-first versions such as `snapshot` or `A` are now accepted; versions Bazel
+  rejects but `label.NewVersion` accepted (an underscore in a prerelease or
+  build part, as in `1.0-a_b`) are now errors, with the `bazelversion` message.
+  Overrides still use `label.Version`.
+- `bazelversion.Version` is now comparable with `==` (equal exactly when
+  `Compare` is 0) and usable as a map key; `Compare`, `Parse` and the accessors
+  behave as before.
 - `ParseContent` now records a parse error for a call that names a keyword
   argument twice (`bazel_dep(name = "a", name = "b")`, or a literal
   `**{"name": ...}` that collides with one), at the repeated occurrence, as
