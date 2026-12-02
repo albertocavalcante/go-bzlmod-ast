@@ -3,7 +3,9 @@ package bazelversion
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -236,4 +238,69 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("Compare(%q, %q) == 0 is %v but normalized strings %q and %q", a, b, va.Compare(vb) == 0, va.String(), vb.String())
 		}
 	})
+}
+
+func TestVersionIsComparableAndEqualityMatchesCompare(t *testing.T) {
+	a, b, c := mustParse(t, "1.0+build1"), mustParse(t, "1.0+build2"), mustParse(t, "1.0.0")
+	if a != b {
+		t.Error("versions that differ only in build metadata should be ==")
+	}
+	if a == c {
+		t.Error("1.0 and 1.0.0 are different versions")
+	}
+	seen := map[Version]string{a: "a"}
+	seen[b] = "b"
+	if len(seen) != 1 || seen[a] != "b" {
+		t.Errorf("a Version should work as a map key, got %v", seen)
+	}
+	var zero Version
+	if zero != mustParse(t, "") {
+		t.Error("the zero Version is the empty version")
+	}
+}
+
+// benchmarkVersions returns a few thousand versions shaped like the Bazel
+// Central Registry's: dotted releases, patch suffixes, prereleases and dates.
+func benchmarkVersions(b *testing.B) []Version {
+	b.Helper()
+	var out []Version
+	add := func(s string) {
+		v, err := Parse(s)
+		if err != nil {
+			b.Fatal(err)
+		}
+		out = append(out, v)
+	}
+	for major := range 12 {
+		for minor := range 14 {
+			for patch := range 4 {
+				s := fmt.Sprintf("%d.%d.%d", major, minor, patch)
+				add(s)
+				add(s + ".bcr.1")
+				add(s + "-rc.2")
+			}
+		}
+	}
+	for d := range 600 {
+		add(fmt.Sprintf("0.0.0-2024%04d-5e258e3", d))
+	}
+	return out
+}
+
+func BenchmarkSortVersions(b *testing.B) {
+	versions := benchmarkVersions(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		s := slices.Clone(versions)
+		slices.SortFunc(s, Compare)
+	}
+}
+
+func BenchmarkCompareStrings(b *testing.B) {
+	a, c := "1.2.3.bcr.4-rc.5", "1.2.3.bcr.4-rc.10"
+	b.ReportAllocs()
+	for range b.N {
+		CompareStrings(a, c)
+	}
 }

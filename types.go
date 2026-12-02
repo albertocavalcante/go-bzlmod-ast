@@ -3,6 +3,7 @@
 package ast
 
 import (
+	"github.com/albertocavalcante/go-bzlmod-ast/bazelversion"
 	"github.com/albertocavalcante/go-bzlmod-ast/label"
 	"github.com/albertocavalcante/go-bzlmod-ast/third_party/buildtools/build"
 )
@@ -95,9 +96,14 @@ type KwargEntry struct {
 
 // ModuleDecl represents a module() declaration.
 type ModuleDecl struct {
-	Pos                Span
-	Name               label.Module
+	Pos  Span
+	Name label.Module
+	// Version is the version as a label.Version, which needs a numeric first
+	// identifier; it is the zero value for a version Bazel accepts but
+	// label.Version cannot hold, such as "snapshot". BazelVersion is always the
+	// parsed version when one is declared.
 	Version            label.Version
+	BazelVersion       bazelversion.Version
 	CompatibilityLevel int
 	RepoName           label.ApparentRepo
 	BazelCompatibility []string
@@ -112,9 +118,14 @@ func (m *ModuleDecl) isStatement() {}
 type BazelDep struct {
 	Pos Span
 	// NameArg and VersionArg locate the name and version string literals.
-	NameArg, VersionArg   StringArg
-	Name                  label.Module
+	NameArg, VersionArg StringArg
+	Name                label.Module
+	// Version is the version as a label.Version, which needs a numeric first
+	// identifier; it is the zero value for a version Bazel accepts but
+	// label.Version cannot hold, such as "snapshot", and for a bazel_dep with
+	// no version. BazelVersion is the parsed version, empty when none is declared.
 	Version               label.Version
+	BazelVersion          bazelversion.Version
 	MaxCompatibilityLevel int
 	RepoName              label.ApparentRepo
 	DevDependency         bool
