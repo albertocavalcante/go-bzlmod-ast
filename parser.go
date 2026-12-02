@@ -507,11 +507,12 @@ func (p *Parser) parseSingleVersionOverride(call *build.CallExpr, pos Span) *Sin
 	override := &SingleVersionOverride{Pos: pos, Module: m}
 
 	if version := buildutil.String(call, "version"); version != "" {
-		v, err := label.NewVersion(version)
+		bv, err := bazelversion.Parse(version)
 		if err != nil {
 			p.addErrorf(pos.Start, "single_version_override: invalid version: %v", err)
 		} else {
-			override.Version = v
+			override.BazelVersion = bv
+			override.Version = labelVersion(version)
 		}
 	}
 
@@ -532,10 +533,13 @@ func (p *Parser) parseMultipleVersionOverride(call *build.CallExpr, pos Span) *M
 	override := &MultipleVersionOverride{Pos: pos, Module: m}
 
 	for _, vs := range buildutil.StringList(call, "versions") {
-		v, err := label.NewVersion(vs)
+		bv, err := bazelversion.Parse(vs)
 		if err != nil {
 			p.addErrorf(pos.Start, "multiple_version_override: invalid version %q: %v", vs, err)
-		} else {
+			continue
+		}
+		override.BazelVersions = append(override.BazelVersions, bv)
+		if v := labelVersion(vs); v != (label.Version{}) {
 			override.Versions = append(override.Versions, v)
 		}
 	}

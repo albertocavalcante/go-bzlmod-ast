@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SingleVersionOverride.BazelVersion` and `MultipleVersionOverride.BazelVersions`
+  — the override versions parsed with `bazelversion`. `Version` and `Versions`
+  stay `label.Version`, hold only versions it can represent, and should be
+  replaced by the new fields.
 - `BazelDep.BazelVersion` and `ModuleDecl.BazelVersion` — the declared version
   parsed with `bazelversion`. `Version` (a `label.Version`) stays for
   compatibility and is the zero value when `label.Version` cannot hold the
@@ -45,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `single_version_override` and `multiple_version_override` validate their
+  versions with `bazelversion`, as `bazel_dep` and `module` do: `snapshot` is
+  accepted, and a version Bazel rejects (such as `1.0-a_b`) is an error.
 - `ParseContent` validates the version of `bazel_dep` and `module` with
   `bazelversion` (Bazel 9.3.3's `Version.parse`) instead of `label.NewVersion`.
   Text-first versions such as `snapshot` or `A` are now accepted; versions Bazel
