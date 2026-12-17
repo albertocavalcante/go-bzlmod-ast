@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `edit.SetModuleVersion` adds a version after the module name or replaces
+  a literal version while preserving surrounding comments and line endings.
+  It rejects computed versions and calls with unpacked arguments.
 - `SingleVersionOverride.BazelVersion` and `MultipleVersionOverride.BazelVersions`
   — the override versions parsed with `bazelversion`. `Version` and `Versions`
   stay `label.Version`, hold only versions it can represent, and should be

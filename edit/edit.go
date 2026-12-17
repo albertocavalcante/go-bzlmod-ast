@@ -450,6 +450,11 @@ func ReplaceString(src []byte, owner ast.Statement, arg ast.StringArg, value str
 	if err = p.confirm(owner); err != nil {
 		return nil, err
 	}
+	return p.replaceString(src, owner, arg, value)
+}
+
+// The caller has confirmed the owner and checked that value needs no escaping.
+func (p *parsedSource) replaceString(src []byte, owner ast.Statement, arg ast.StringArg, value string) ([]byte, error) {
 	stale := fmt.Errorf("%w: %s:%d is not that literal any more", ErrStale, arg.Literal.Start.Filename, arg.Literal.Start.Line)
 	ls, le := arg.Literal.Start.Offset, arg.Literal.End.Offset
 	cs, ce := arg.Content.Start.Offset, arg.Content.End.Offset
