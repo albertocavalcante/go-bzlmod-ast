@@ -58,10 +58,10 @@ import (
 // # Query semantics
 //
 // IsAvailableAt / IsDeprecatedAt / IsNoopAt / IsRemovedAt each match
-// the target version's MAJOR against the slice. If no entry for that
-// major exists, the transition hasn't reached the queried branch ->
-// the function returns false. If an entry exists, the function returns
-// (target >= entry) under major.minor.patch comparison.
+// the target version's MAJOR against the slice. A transition takes
+// effect at the recorded version on that branch. Majors newer than
+// the entire spec inherit only transitions recorded on the newest
+// tracked branch, not cherry-picks confined to older branches.
 //
 // IsAvailableAt is the most useful composite: an attribute is
 // "available" iff its AddedIn check passes (or AddedIn is empty -> the
@@ -333,6 +333,22 @@ var directiveAttrs = map[string]func() []AttrSpec{
 	"flag_alias":                FlagAliasAttrs,
 }
 
+// Use one cutoff for all stages, even if a particular stage only
+// has entries on older branches.
+var newestTrackedMajor = func() int {
+	var newest int
+	for _, attrs := range directiveAttrs {
+		for _, s := range attrs() {
+			for _, stage := range [][]string{s.AddedIn, s.DeprecatedIn, s.NoopSince, s.RemovedIn} {
+				for _, v := range stage {
+					newest = max(newest, parseSemver3(v)[0])
+				}
+			}
+		}
+	}
+	return newest
+}()
+
 // LookupAttr returns the AttrSpec for an attribute of a directive,
 // or (zero, false) when the directive or attribute is unknown.
 func LookupAttr(directive, attr string) (AttrSpec, bool) {
@@ -352,12 +368,11 @@ func LookupAttr(directive, attr string) (AttrSpec, bool) {
 // for the supplied Bazel version. An attribute is considered available
 // when:
 //
-//   - AddedIn is empty (the attribute has been part of the directive
-//     for the whole in-scope range), OR an AddedIn entry exists for
-//     the queried major and the queried patch >= that entry, AND
-//   - no RemovedIn entry has been reached on the queried major.
+//   - AddedIn is empty or the addition has been reached, AND
+//   - the removal has not been reached.
 //
-// Returns false for unknown directive/attr.
+// Both checks follow the branch rules in [AttrSpec]. Returns false
+// for unknown directive/attr.
 func IsAvailableAt(directive, attr, bazelVersion string) bool {
 	s, ok := LookupAttr(directive, attr)
 	if !ok {
@@ -378,7 +393,8 @@ func IsAvailableAt(directive, attr, bazelVersion string) bool {
 // is per-major-branch: a 9.0.0 query matches the entry on the 9.x branch
 // (if any), not whichever entry has the smallest version string. Returns
 // false for unknown directive/attr and for attrs that have never been
-// deprecated on the queried major branch.
+// deprecated on the queried major branch. Newer majors inherit the
+// newest tracked branch's deprecations as described in [AttrSpec].
 //
 // bazelVersion is in major.minor.patch form (e.g. "8.5.0"). Malformed
 // input parses as (0,0,0), which is older than any real Bazel and so
@@ -446,17 +462,18 @@ func IsRemovedAtHead(directive, attr string) bool {
 }
 
 // reachedStageAt is the shared per-major-branch comparator. It picks
-// the entry in stage whose major matches bazelVersion's major and
-// reports whether bazelVersion >= that entry. Missing entry = the
-// queried branch never reached this stage -> false.
+// the entry for the queried branch (or the newest tracked branch for
+// later majors) and reports whether bazelVersion >= that entry.
 //
 // Invariant: stage has at most one entry per major. The first match
 // wins; multiple entries with the same major are a malformed spec.
 func reachedStageAt(stage []string, bazelVersion string) bool {
 	target := parseSemver3(bazelVersion)
+	// Cap only the branch lookup: 10.0.0 is later than even 9.3.0.
+	branch := min(target[0], newestTrackedMajor)
 	for _, v := range stage {
 		entry := parseSemver3(v)
-		if entry[0] != target[0] {
+		if entry[0] != branch {
 			continue
 		}
 		return compareSemverParts(target, entry) >= 0
