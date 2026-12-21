@@ -28,7 +28,10 @@
 //
 // # Comparison
 //
-// Comparison follows Bazel's reference implementation:
+// [Version.Compare] uses Bazel's ordering after padding short numeric
+// releases to three components (1.2 equals 1.2.0). Labels that still
+// cannot be parsed as Bazel versions sort first, in text order.
+// The remaining versions are ordered as follows:
 //
 //  1. Empty versions compare as HIGHEST (used for non-registry overrides).
 //  2. Release segments are compared lexicographically.
@@ -37,6 +40,6 @@
 //  4. Prerelease segments are compared lexicographically.
 //
 // Within a segment, numeric identifiers sort before non-numeric ones;
-// numeric identifiers compare as unsigned integers; non-numeric
-// identifiers compare as strings.
+// numeric identifiers compare as unsigned integers, then by their
+// original text; non-numeric identifiers compare as strings.
 package label
