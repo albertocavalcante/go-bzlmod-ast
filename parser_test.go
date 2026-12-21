@@ -2,6 +2,8 @@ package ast
 
 import (
 	"testing"
+
+	"github.com/albertocavalcante/go-bzlmod-ast/third_party/buildtools/build"
 )
 
 func TestParseContent_Module(t *testing.T) {
@@ -862,5 +864,32 @@ register_execution_platforms("//platforms:linux_x86_64")
 		if counts[k] != v {
 			t.Errorf("Count of %s = %d, want %d", k, counts[k], v)
 		}
+	}
+}
+
+// A tree that was changed before it is read is read as changed, with the
+// positions of its nodes.
+func TestParseSyntaxReadsAChangedTree(t *testing.T) {
+	raw, err := build.ParseModule("MODULE.bazel", []byte("V = \"1\"\nbazel_dep(name = \"a\", version = V)\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := raw.Stmt[1].(*build.CallExpr)
+	call.List[1].(*build.AssignExpr).RHS = &build.StringExpr{Start: build.Position{Line: 2, LineRune: 33}, Value: "7.0"}
+	res, err := ParseSyntax("MODULE.bazel", raw)
+	if err != nil || res.HasErrors() {
+		t.Fatalf("err=%v result=%+v", err, res)
+	}
+	var got string
+	for _, s := range res.File.Statements {
+		if d, ok := s.(*BazelDep); ok {
+			got = d.Version.String()
+		}
+	}
+	if got != "7.0" {
+		t.Errorf("version = %q, want 7.0", got)
+	}
+	if _, err := ParseSyntax("MODULE.bazel", nil); err == nil {
+		t.Error("a nil tree was accepted")
 	}
 }

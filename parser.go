@@ -66,6 +66,19 @@ func ParseContent(filename string, content []byte) (*ParseResult, error) {
 	return p.parse(content)
 }
 
+// ParseSyntax reads the statements of a MODULE.bazel that is already a syntax
+// tree, for a caller that has changed the tree before reading it: a resolver
+// that replaced names by their values, for instance. The positions in the
+// result are those of the nodes, so a node that took the position of another
+// reports that one. filename names the file in errors.
+func ParseSyntax(filename string, raw *build.File) (*ParseResult, error) {
+	if raw == nil {
+		return nil, &ParseError{Pos: Position{Filename: filename}, Message: "no syntax tree"}
+	}
+	p := &Parser{filename: filename}
+	return p.parseTree(raw)
+}
+
 func (p *Parser) parse(content []byte) (*ParseResult, error) {
 	raw, err := build.ParseModule(p.filename, content)
 	if err != nil {
@@ -75,7 +88,10 @@ func (p *Parser) parse(content []byte) (*ParseResult, error) {
 			Wrapped: err,
 		}
 	}
+	return p.parseTree(raw)
+}
 
+func (p *Parser) parseTree(raw *build.File) (*ParseResult, error) {
 	file := &ModuleFile{
 		Path:       p.filename,
 		Statements: make([]Statement, 0, len(raw.Stmt)),
