@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ParseSyntax` reads a syntax tree that was changed after parsing, for
+  example by a caller that replaced names with their values. Results keep the
+  positions of the nodes.
 - `edit.SetModuleVersion` adds a version after the module name or replaces
   a literal version while preserving surrounding comments and line endings.
   It rejects computed versions and calls with unpacked arguments.
