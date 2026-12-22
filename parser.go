@@ -777,57 +777,52 @@ func (p *Parser) parseUseRepoRule(call *build.CallExpr, pos Span) *UseRepoRule {
 }
 
 func (p *Parser) parseInjectRepo(call *build.CallExpr, pos Span) *InjectRepo {
-	inject := &InjectRepo{
-		Pos:   pos,
-		Repos: make(map[string]string),
-	}
-
-	// First arg is the extension proxy
-	if len(call.List) >= 1 {
-		if ident, ok := call.List[0].(*build.Ident); ok {
-			inject.Extension = ident.Name
-		}
-	}
-
-	// Named kwargs are the repo mappings
-	for _, arg := range call.List {
-		if assign, ok := arg.(*build.AssignExpr); ok {
-			if lhs, ok := assign.LHS.(*build.Ident); ok {
-				if str, ok := assign.RHS.(*build.StringExpr); ok {
-					inject.Repos[lhs.Name] = str.Value
-				}
-			}
-		}
-	}
-
-	return inject
+	extension, repos := extensionRepoMappings(call)
+	return &InjectRepo{Pos: pos, Extension: extension, Repos: repos}
 }
 
 func (p *Parser) parseOverrideRepo(call *build.CallExpr, pos Span) *OverrideRepo {
-	override := &OverrideRepo{
-		Pos:   pos,
-		Repos: make(map[string]string),
-	}
+	extension, repos := extensionRepoMappings(call)
+	return &OverrideRepo{Pos: pos, Extension: extension, Repos: repos}
+}
 
-	// First arg is the extension proxy
-	if len(call.List) >= 1 {
-		if ident, ok := call.List[0].(*build.Ident); ok {
-			override.Extension = ident.Name
-		}
+// extensionRepoMappings reads the extension proxy and the literal mappings
+// shared by inject_repo and override_repo. Positional names are self-mappings;
+// a literal **dict can name repos that aren't Starlark identifiers.
+func extensionRepoMappings(call *build.CallExpr) (string, map[string]string) {
+	repos := make(map[string]string)
+	if len(call.List) == 0 {
+		return "", repos
 	}
-
-	// Named kwargs are the repo mappings
-	for _, arg := range call.List {
-		if assign, ok := arg.(*build.AssignExpr); ok {
-			if lhs, ok := assign.LHS.(*build.Ident); ok {
-				if str, ok := assign.RHS.(*build.StringExpr); ok {
-					override.Repos[lhs.Name] = str.Value
+	var extension string
+	if ident, ok := call.List[0].(*build.Ident); ok {
+		extension = ident.Name
+	}
+	for _, arg := range call.List[1:] {
+		switch a := arg.(type) {
+		case *build.StringExpr:
+			repos[a.Value] = a.Value
+		case *build.AssignExpr:
+			key, keyOK := a.LHS.(*build.Ident)
+			value, valueOK := a.RHS.(*build.StringExpr)
+			if keyOK && valueOK {
+				repos[key.Name] = value.Value
+			}
+		case *build.UnaryExpr:
+			dict, ok := a.X.(*build.DictExpr)
+			if !ok || a.Op != "**" {
+				continue
+			}
+			for _, kv := range dict.List {
+				key, keyOK := kv.Key.(*build.StringExpr)
+				value, valueOK := kv.Value.(*build.StringExpr)
+				if keyOK && valueOK {
+					repos[key.Value] = value.Value
 				}
 			}
 		}
 	}
-
-	return override
+	return extension, repos
 }
 
 func (p *Parser) parseFlagAlias(call *build.CallExpr, pos Span) *FlagAlias {
