@@ -1,6 +1,7 @@
 package ast
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/albertocavalcante/go-bzlmod-ast/third_party/buildtools/build"
@@ -487,7 +488,7 @@ func TestParseContent_UseRepoRule(t *testing.T) {
 
 func TestParseContent_InjectRepo(t *testing.T) {
 	content := `go = use_extension("@rules_go//go:extensions.bzl", "go")
-inject_repo(go, my_custom_go_sdk = "@my_go_sdk")
+inject_repo(go, "same_sdk", my_custom_go_sdk = "my_go_sdk", **{"foo.2": "foo"})
 `
 	result, err := ParseContent("MODULE.bazel", []byte(content))
 	if err != nil {
@@ -508,14 +509,18 @@ inject_repo(go, my_custom_go_sdk = "@my_go_sdk")
 	if inject.Extension != "go" {
 		t.Errorf("inject.Extension = %q, want 'go'", inject.Extension)
 	}
-	if val, ok := inject.Repos["my_custom_go_sdk"]; !ok || val != "@my_go_sdk" {
-		t.Errorf("inject.Repos = %v", inject.Repos)
+	want := map[string]string{"same_sdk": "same_sdk", "my_custom_go_sdk": "my_go_sdk", "foo.2": "foo"}
+	if !maps.Equal(inject.Repos, want) {
+		t.Errorf("inject.Repos = %v, want %v", inject.Repos, want)
+	}
+	if len(result.Errors) != 0 || len(result.Warnings) != 0 {
+		t.Errorf("unexpected diagnostics: errors=%v warnings=%v", result.Errors, result.Warnings)
 	}
 }
 
 func TestParseContent_OverrideRepo(t *testing.T) {
 	content := `go = use_extension("@rules_go//go:extensions.bzl", "go")
-override_repo(go, go_sdk = "@my_patched_go_sdk")
+override_repo(go, "same_sdk", go_sdk = "my_patched_go_sdk", **{"bar.2": "bar"})
 `
 	result, err := ParseContent("MODULE.bazel", []byte(content))
 	if err != nil {
@@ -536,8 +541,12 @@ override_repo(go, go_sdk = "@my_patched_go_sdk")
 	if override.Extension != "go" {
 		t.Errorf("override.Extension = %q, want 'go'", override.Extension)
 	}
-	if val, ok := override.Repos["go_sdk"]; !ok || val != "@my_patched_go_sdk" {
-		t.Errorf("override.Repos = %v", override.Repos)
+	want := map[string]string{"same_sdk": "same_sdk", "go_sdk": "my_patched_go_sdk", "bar.2": "bar"}
+	if !maps.Equal(override.Repos, want) {
+		t.Errorf("override.Repos = %v, want %v", override.Repos, want)
+	}
+	if len(result.Errors) != 0 || len(result.Warnings) != 0 {
+		t.Errorf("unexpected diagnostics: errors=%v warnings=%v", result.Errors, result.Warnings)
 	}
 }
 
