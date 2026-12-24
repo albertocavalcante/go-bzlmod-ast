@@ -1,8 +1,11 @@
 package label
 
 import (
+	"cmp"
 	"slices"
 	"testing"
+
+	"github.com/albertocavalcante/go-bzlmod-ast/bazelversion"
 )
 
 func TestNewVersion(t *testing.T) {
@@ -120,6 +123,77 @@ func TestVersionCompare(t *testing.T) {
 				t.Errorf("Version(%q).Compare(%q) = %d, want %d", tt.a, tt.b, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestVersionCompareBazelIdentifiers(t *testing.T) {
+	const shaA = "5d9f3bfb032e9d71b2292b7add7d90cbf9d037a9"
+	const shaB = "0d9f3bfb032e9d71b2292b7add7d90cbf9d037a9"
+	tests := []struct {
+		a, b string
+		want int
+	}{
+		{"8.2.bcr.3", "8.2.1", 1},
+		{"1.bcr.2", "1.0.1", 1},
+		{"v1.2.3", "1.2.3", 1},
+		{"1.0.0-rc.01", "1.0.0-rc.1", -1},
+		{shaA, shaB, 1},
+		{shaA, "1.0.0", 1},
+		{"1.0.0-alpha.-1", "1.0.0-alpha.1", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.a+"_vs_"+tt.b, func(t *testing.T) {
+			a, err := bazelversion.Parse(tt.a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := bazelversion.Parse(tt.b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := a.Compare(b); got != tt.want {
+				t.Fatalf("bazelversion.Compare = %d, want %d", got, tt.want)
+			}
+			left, right := MustVersion(tt.a), MustVersion(tt.b)
+			if got := left.Compare(right); got != tt.want {
+				t.Errorf("Compare = %d, want %d", got, tt.want)
+			}
+			if got := right.Compare(left); got != -tt.want {
+				t.Errorf("reverse Compare = %d, want %d", got, -tt.want)
+			}
+		})
+	}
+}
+
+func TestVersionCompareConsistentOrder(t *testing.T) {
+	// Versions with the same rank must compare alike against every input.
+	// Comparing every pair catches both mixed lexical/numeric cycles and
+	// special-casing equality only when the two releases differ in length.
+	cases := []struct {
+		version string
+		rank    int
+	}{
+		{"1.5-rc_test", 0},
+		{"1.5.0-rc_test+build", 0},
+		{"1", 1},
+		{"1.0", 1},
+		{"1.0.0", 1},
+		{"1.2-rc", 2},
+		{"1.2.0-rc", 2},
+		{"1.2", 3},
+		{"1.2.0", 3},
+		{"1.2+build_info", 3},
+		{"1.9", 4},
+		{"1.10", 5},
+		{"", 6},
+	}
+	for _, a := range cases {
+		for _, b := range cases {
+			got := MustVersion(a.version).Compare(MustVersion(b.version))
+			if want := cmp.Compare(a.rank, b.rank); got != want {
+				t.Errorf("Version(%q).Compare(%q) = %d, want %d", a.version, b.version, got, want)
+			}
+		}
 	}
 }
 

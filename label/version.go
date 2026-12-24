@@ -1,10 +1,13 @@
 package label
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/albertocavalcante/go-bzlmod-ast/bazelversion"
 )
 
 // Version represents a validated Bazel module version.
@@ -24,6 +27,8 @@ type Version struct {
 	suffix     string // Optional suffix like ".1" or ".bcr.7"
 	prerelease string
 	build      string
+	order      bazelversion.Version
+	fallback   string // Nonempty only for versions outside Bazel's grammar.
 }
 
 // versionRegex matches Bazel module versions.
@@ -49,35 +54,44 @@ func NewVersion(s string) (Version, error) {
 		return Version{}, nil // Empty version is valid for some contexts
 	}
 
-	// Handle commit SHA versions (used by some BCR modules)
-	if commitSHARegex.MatchString(s) {
-		return Version{raw: s}, nil
+	v := Version{raw: s}
+	// The label grammar also permits underscores in build metadata.
+	// Strip it before parsing so it never affects the comparison key.
+	key, _, _ := strings.Cut(s, "+")
+	if !commitSHARegex.MatchString(s) {
+		matches := versionRegex.FindStringSubmatch(s)
+		if matches == nil {
+			return Version{}, fmt.Errorf("invalid version %q: must follow version format", s)
+		}
+
+		v.major, _ = strconv.Atoi(matches[1])
+		if matches[2] != "" {
+			v.minor, _ = strconv.Atoi(matches[2])
+		}
+		if matches[3] != "" {
+			v.patch, _ = strconv.Atoi(matches[3])
+		}
+		v.suffix = matches[4]
+		v.prerelease = matches[5]
+		v.build = matches[6]
+
+		// Pad each short numeric release independently, so 1.2 and 1.2.0
+		// also compare alike against a third version such as 1.2.0-rc.
+		if matches[3] == "" && v.suffix == "" && s[0] != 'v' {
+			key = matches[1] + "." + cmp.Or(matches[2], "0") + ".0"
+			if v.prerelease != "" {
+				key += "-" + v.prerelease
+			}
+		}
 	}
 
-	matches := versionRegex.FindStringSubmatch(s)
-	if matches == nil {
-		return Version{}, fmt.Errorf("invalid version %q: must follow version format", s)
+	order, err := bazelversion.Parse(key)
+	if err != nil {
+		v.fallback = key
+	} else {
+		v.order = order
 	}
-
-	major, _ := strconv.Atoi(matches[1])
-	var minor, patch int
-	if matches[2] != "" {
-		minor, _ = strconv.Atoi(matches[2])
-	}
-	if matches[3] != "" {
-		patch, _ = strconv.Atoi(matches[3])
-	}
-	// matches[4] is the suffix like ".bcr.7" or ".1"
-
-	return Version{
-		raw:        s,
-		major:      major,
-		minor:      minor,
-		patch:      patch,
-		suffix:     matches[4],
-		prerelease: matches[5],
-		build:      matches[6],
-	}, nil
+	return v, nil
 }
 
 // MustVersion creates a Version or panics. Use only for constants/tests.
@@ -139,177 +153,32 @@ func (v Version) IsPrerelease() bool {
 	return v.prerelease != ""
 }
 
-// Compare compares two versions following Bazel's version comparison algorithm.
+// Compare returns -1, 0 or 1 as v is less than, equal to or greater
+// than other. It uses Bazel's identifier order, ignoring build metadata
+// and sorting the empty version highest. For compatibility, purely numeric
+// releases with fewer than three components are padded with zeros, so
+// 1.2 and 1.2.0 compare equal. This does not pad 1.bcr.2 or strip a v.
 //
-// Returns -1 if v < other, 0 if v == other, 1 if v > other.
-//
-// The comparison algorithm (from Version.java lines 182-186):
-//
-//	comparing(Version::isEmpty, falseFirst())           // Empty is HIGHEST
-//	    .thenComparing(Version::release, lexicographical(Identifier.COMPARATOR))
-//	    .thenComparing(Version::isPrerelease, trueFirst())  // Prerelease is lower
-//	    .thenComparing(Version::prerelease, lexicographical(Identifier.COMPARATOR))
-//
-// Key behaviors:
-//   - Empty version compares as HIGHEST (used for NonRegistryOverride)
-//   - Prerelease versions are lower than release versions with same release prefix
-//   - Build metadata is ignored for comparison
-//
-// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L182-L186
+// Versions accepted only by label (such as 1.0.0-rc_1) sort by their
+// comparison text before all Bazel versions.
 func (v Version) Compare(other Version) int {
-	// Step 1: Empty versions compare as HIGHEST (falseFirst means non-empty < empty)
-	// From Version.java: "An empty version signifies that there is a NonRegistryOverride"
-	// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L183
-	if v.IsEmpty() && !other.IsEmpty() {
-		return 1 // v (empty) > other (non-empty)
-	}
-	if !v.IsEmpty() && other.IsEmpty() {
-		return -1 // v (non-empty) < other (empty)
-	}
-	if v.IsEmpty() && other.IsEmpty() {
-		return 0 // Both empty
-	}
-
-	// Step 2: Compare release segments lexicographically
-	// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L184
-	if v.major != other.major {
-		return intCompare(v.major, other.major)
-	}
-	if v.minor != other.minor {
-		return intCompare(v.minor, other.minor)
-	}
-	if v.patch != other.patch {
-		return intCompare(v.patch, other.patch)
-	}
-	// Compare suffix (e.g., ".1" vs ".2" or ".bcr.1" vs ".bcr.2")
-	if v.suffix != other.suffix {
-		return compareSuffix(v.suffix, other.suffix)
-	}
-
-	// Step 3: Prerelease versions have lower precedence (trueFirst means prerelease < release)
-	// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L185
-	if v.prerelease == "" && other.prerelease != "" {
-		return 1 // v (release) > other (prerelease)
-	}
-	if v.prerelease != "" && other.prerelease == "" {
-		return -1 // v (prerelease) < other (release)
-	}
-
-	// Step 4: Compare prerelease segments lexicographically
-	// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L186
-	if v.prerelease != other.prerelease {
-		return comparePrerelease(v.prerelease, other.prerelease)
-	}
-
-	// Build metadata does not affect precedence (same as SemVer spec)
-	return 0
-}
-
-// compareSuffix compares version suffixes like ".1", ".bcr.7" using
-// lexicographical comparison of identifiers.
-//
-// This follows the same Identifier comparison logic as Bazel:
-//   - Numeric identifiers sort before non-numeric (digitsOnly trueFirst)
-//   - Numeric identifiers compared as unsigned integers
-//   - Non-numeric identifiers compared lexicographically
-//
-// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L72-L80
-func compareSuffix(a, b string) int {
-	// Empty suffix is less than non-empty suffix (fewer segments = lower)
-	if a == "" && b != "" {
+	// Keep the fallback group separate: switching to lexical comparison
+	// whenever either operand fails to parse would break transitivity.
+	switch {
+	case v.fallback != "" && other.fallback != "":
+		return strings.Compare(v.fallback, other.fallback)
+	case v.fallback != "":
 		return -1
-	}
-	if a != "" && b == "" {
+	case other.fallback != "":
 		return 1
+	default:
+		return v.order.Compare(other.order)
 	}
-	// Strip leading dot and split by dots
-	aParts := strings.Split(strings.TrimPrefix(a, "."), ".")
-	bParts := strings.Split(strings.TrimPrefix(b, "."), ".")
-
-	return compareIdentifierLists(aParts, bParts)
 }
 
 // Less returns true if v < other.
 func (v Version) Less(other Version) bool {
 	return v.Compare(other) < 0
-}
-
-func intCompare(a, b int) int {
-	if a < b {
-		return -1
-	}
-	if a > b {
-		return 1
-	}
-	return 0
-}
-
-// comparePrerelease compares prerelease identifiers using lexicographical
-// comparison following Bazel's Identifier.COMPARATOR.
-//
-// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L72-L80
-func comparePrerelease(a, b string) int {
-	aParts := strings.Split(a, ".")
-	bParts := strings.Split(b, ".")
-
-	return compareIdentifierLists(aParts, bParts)
-}
-
-// compareIdentifierLists performs lexicographical comparison of identifier lists
-// following Bazel's Identifier.COMPARATOR (Version.java lines 72-80):
-//
-//	comparing(Identifier::isDigitsOnly, trueFirst())
-//	    .thenComparing((a, b) -> Long.compareUnsigned(a.asNumber, b.asNumber))
-//	    .thenComparing(Identifier::asString)
-//
-// This means:
-//  1. Numeric-only identifiers sort before non-numeric identifiers
-//  2. Numeric identifiers are compared as unsigned integers
-//  3. Non-numeric identifiers are compared lexicographically as strings
-//
-// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L72-L80
-func compareIdentifierLists(aParts, bParts []string) int {
-	for i := range min(len(aParts), len(bParts)) {
-		if c := compareIdentifier(aParts[i], bParts[i]); c != 0 {
-			return c
-		}
-	}
-	// Shorter list comes first if all compared elements are equal
-	return intCompare(len(aParts), len(bParts))
-}
-
-// compareIdentifier compares two version identifiers following Bazel's rules.
-//
-// From Identifier.COMPARATOR in Version.java:
-//  1. isDigitsOnly with trueFirst: numeric identifiers sort before non-numeric
-//  2. Compare as unsigned numbers if both numeric
-//  3. Compare as strings otherwise
-//
-// Reference: https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/bzlmod/Version.java#L72-L80
-func compareIdentifier(a, b string) int {
-	aNum, aIsNum := tryParseInt(a)
-	bNum, bIsNum := tryParseInt(b)
-
-	// Step 1: Numeric identifiers sort before non-numeric (trueFirst)
-	if aIsNum && !bIsNum {
-		return -1 // Numeric < non-numeric
-	}
-	if !aIsNum && bIsNum {
-		return 1 // Non-numeric > numeric
-	}
-
-	// Step 2: Both numeric - compare as unsigned integers
-	if aIsNum && bIsNum {
-		return intCompare(aNum, bNum)
-	}
-
-	// Step 3: Both non-numeric - compare as strings
-	return strings.Compare(a, b)
-}
-
-func tryParseInt(s string) (int, bool) {
-	n, err := strconv.Atoi(s)
-	return n, err == nil
 }
 
 // Versions is a sortable slice of Version.
