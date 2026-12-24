@@ -195,6 +195,35 @@ func TestReachedStageAt_CherryPickToFinal7x(t *testing.T) {
 	}
 }
 
+func TestReachedStageAt_NewerMajorExcludesOldCherryPick(t *testing.T) {
+	if reachedStageAt([]string{"7.7.1"}, "10.0.0") {
+		t.Error("10.x should not inherit a change cherry-picked only to 7.7.1")
+	}
+}
+
+func TestLifecycle_NewerMajor(t *testing.T) {
+	available := []struct{ directive, attr string }{
+		{"include", "label"},
+		{"include", "dev_dependency"}, // added in 9.3.0
+		{"override_repo", "extension_proxy"},
+		{"inject_repo", "extension_proxy"},
+		{"flag_alias", "name"},
+	}
+	for _, v := range []string{"10.0.0", "10.3.0", "10.0.0-pre.20261201.1"} {
+		for _, tc := range available {
+			if !IsAvailableAt(tc.directive, tc.attr, v) {
+				t.Errorf("IsAvailableAt(%s.%s, %q) = false, want true", tc.directive, tc.attr, v)
+			}
+		}
+		if !IsDeprecatedAt("module", "compatibility_level", v) {
+			t.Errorf("IsDeprecatedAt(module.compatibility_level, %q) = false, want true", v)
+		}
+		if !IsNoopAt("module", "compatibility_level", v) {
+			t.Errorf("IsNoopAt(module.compatibility_level, %q) = false, want true", v)
+		}
+	}
+}
+
 // TestReachedStageAt_EmptyMeansNeverLanded: empty stage slice means the
 // transition has not landed on any in-scope branch.
 func TestReachedStageAt_EmptyMeansNeverLanded(t *testing.T) {
