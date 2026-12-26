@@ -11,10 +11,6 @@ timeout = "5m"
 tests = true
 modules-download-mode = "readonly"
 
-# vendor/ and third_party/ are upstream code we don't lint.
-[issues]
-exclude-dirs = ["vendor", "third_party"]
-
 [linters]
 default = "standard"
 enable = [
@@ -73,17 +69,14 @@ excludes = ["G104", "G115"]
 
 [linters.exclusions]
 generated = "lax"
+# vendor/ and third_party/ are upstream code we don't lint.
+paths = ["^vendor/", "^third_party/"]
 
 # Test files: fixtures, table-driven loops, and helper closures
 # legitimately repeat shapes that would trip stricter linters.
 [[linters.exclusions.rules]]
 path = "_test\\.go"
 linters = ["gosec", "errcheck"]
-
-# third_party/ is the vendored buildtools parser; not in scope.
-[[linters.exclusions.rules]]
-path = "third_party/"
-linters = ["errcheck", "gosec", "govet", "ineffassign", "intrange", "misspell", "staticcheck", "unparam", "unused", "whitespace", "copyloopvar"]
 
 # tools/ is maintainer CLI code; gosec's path/perm warnings are
 # expected and not on the library's hot path.
