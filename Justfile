@@ -114,27 +114,17 @@ shellcheck:
 # Modernize (Go 1.26 `go fix`)
 # ============================================================================
 
-# Apply Go 1.26 modernize fixes in place (slices.Contains, range-int,
-# strings.Cut, new(expr), etc.). Review the diff before committing.
-# third_party/ is vendored upstream; excluded.
+# Apply rewrites outside third_party/. Review the diff before committing.
 modernize:
-    go fix $(go list ./... | grep -v /third_party/)
+    ./tools/modernize.sh apply
 
-# Fail if `go fix` has any pending modernize suggestions OUTSIDE
-# third_party/ (vendored upstream code we don't modify). go fix
-# follows imports into third_party regardless of which packages
-# we list, so we filter the diff and only fail if non-third_party
-# changes remain.
+# Fail on tool errors and on pending rewrites in owned packages.
 modernize-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    diff=$(go fix -diff ./... 2>&1 || true)
-    filtered=$(echo "$diff" | grep -v '^[+-].*third_party/' | grep -v '^diff .*third_party/' || true)
-    if echo "$filtered" | grep -q '^diff '; then
-        echo "go fix has pending modernize suggestions:"
-        echo "$diff"
-        exit 1
-    fi
+    ./tools/modernize.sh check
+
+# Check both recipes against a temporary module.
+test-modernize:
+    ./tools/test-modernize.sh
 
 # ============================================================================
 # Test
@@ -162,7 +152,7 @@ test-cover: _require-tools
 # ============================================================================
 
 # Full CI gate. Same recipe CI runs.
-check: fmt-check sh-fmt-check shellcheck vet lint modernize-check test-race
+check: fmt-check sh-fmt-check shellcheck vet lint test-modernize modernize-check test-race
 
 # Quick dev loop: format then re-run tests. Skips lint + modernize so
 # the iteration stays fast; CI is the eventual safety net.
